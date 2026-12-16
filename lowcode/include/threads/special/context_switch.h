@@ -37,20 +37,20 @@ inline Context makeContext(void* stackTop, sizeT size, ContextEntryFn entry) noe
     return ::boost::context::detail::make_fcontext(stackTop, size, entry);
 }
 
-// Переключиться на target. Возвращает Transfer:
-//   .fctx — сохранённый контекст вызывающего (куда вернуться)
-//   .data — данные, переданные при обратном переключении
+// Switch to target. Returns Transfer:
+//   .fctx — saved caller context (where to return)
+//   .data — data passed during the reverse switch
 //
-// При первом переключении в новый контекст управление уходит в entry(Transfer),
-// где .fctx = сохранённый контекст вызывающего, .data = data.
-// При последующих — продолжается после предыдущего switchContext в этом контексте,
-// и возвращаемый Transfer содержит .fctx = контекст того, кто переключился обратно.
+// On the first switch to a new context, control goes to entry(Transfer),
+// where .fctx = saved caller context, .data = data.
+// On subsequent switches — execution resumes after the previous switchContext in this context,
+// and the returned Transfer contains .fctx = context of whoever switched back.
 inline Transfer switchContext(Context target, void* data = nullptr) noexcept {
     return ::boost::context::detail::jump_fcontext(target, data);
 }
 
-// Тонкая обёртка с автосохранением текущего контекста в self.
-// Возвращает data, переданные при обратном переключении.
+// Thin wrapper with auto-saving current context into self.
+// Returns data passed during the reverse switch.
 inline void* switchContextSave(Context& self, Context target, void* data = nullptr) noexcept {
     Transfer tr = ::emstc::switchContext(target, data);
     self = tr.fctx;

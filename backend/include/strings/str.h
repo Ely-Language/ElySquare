@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <string>
+
+#include "any/any.h"
+#include "collections/iterated_dyn.h"
+#include "typing/typing.hpp"
+
+#include "meta/exbox_core.h"
+#include "meta/starid.h"
+#include "threads/context.h"
+
+// SUBSTRING NOT FOUND
+static constexpr sizeT NPOS = ~sizeT(0);
+
+/**
+ * @brief Temporary structure used during string construction / boxing.
+ *
+ * Holds the atom identifier and length of a string before it is
+ * unpacked into the final `str` representation.
+ */
+namespace stuff {
+struct tempStr {
+    atom localAtom;
+    size_t length;
+    tempStr(::ESLowcode::taggedValue val, atom localAtom, size_t len)
+    : localAtom(localAtom), length(len) {}
+};
+}
+
+typedef class alignas(8) any;
+
+/**
+ * @brief A reference-counted, atom-interned string type for the Ely language.
+ *
+ * `str` is the primary string type in Ely. Unlike `std::string`, it uses
+ * **atom-based interning** for efficient equality comparison and lookup:
+ *
+ * - **SSO (Short String Optimization)**: strings < 4 chars are stored as
+ *   inline atoms via `charToAtom()` — no heap allocation needed.
+ * - **SSO Extended**: strings 4–7 chars are stored as SSO-tagged values
+ *   (up to 7 ASCII bytes packed into a 64-bit `taggedValue`).
+ * - **StarID**: strings ≥ 8 chars are interned in the thread-local
+ *   `ALAR` (Arena-Local Atom Registry) and referenced by a 32-bit atom.
+ *
+ * Equality comparison is O(1) — it compares `localAtom` values, not
+ * character-by-character content.
+ *
+ * @note All string data is owned by the ALAR and TLAB arenas. The `str`
+ *       object itself is only 8 bytes (atom (4) + version (1) + padding (3)).
+ *
+ * @par Example
+ * @code
+ *   str s1 = "Hello";
+ *   str s2 = str("Hello");
+ *   bool same = (s1 == s2);           // O(1) atom comparison
+ *
+ *   str s3 = "  Hello, World!  ";
+ *   str upper = s3.trim().upper();    // "HELLO, WORLD!"
+ *
+ *   auto parts = s3.split(',');       // dynIter<str>
+ *   for (auto& part : parts) {
+ *       console.print(part.trim());
+ *   }
+ * @endcode
+ */
+typedef class alignas(8) str {
+private:
+    // ::ESLowcode::taggedValue raw;
+    atom localAtom;
+    uint8_t version;
+
+    /**
+     * @brief Box a raw C string into the appropriate representation.
+     *
+     * Dispatches based on string length:
+     * - `< 4 chars` → inline atom via `charToAtom()`
+     * - `4–7 chars` → SSO-tagged value via `boxSSO()`
+     * - `≥ 8 chars` → StarID in ALAR via `staridize()`
+     *
+     * @param s Raw null-terminated string.
+     * @return A `tempStr` containing the computed atom and length.
+     */
+    stuff::tempStr makeBoxed(char* s) const;
+
+    /**
+     * @brief Increment the version counter.
+     *
+     * Called after every mutation to signal that cached shape/inline
+     * cache entries may need invalidation.
+     */
+    inline void changeVersion() { version++; }
+
+    /**
+     * @brief Unpack a `tempStr` into this object's internal state.
+     *
+     * @param temp The boxed representation to unpack.
+     */
+    void unpack(stuff::tempStr temp) {
+        this->localAtom = temp.localAtom;
+        changeVersion();
+    }
+
+public:
+    // Constructors
+
+    /**
+     * @brief Default constructor — creates an empty string `""`.
+     *
+     * @code str s; // s == "" @endcode
+     */
+    str();
+    /**
+     * @brief Construct from a null-terminated C string.
+     *
+     * @param s Null-terminated string. May not be `nullptr`.
+     *
+     * @code str s = "Hello, World!"; @endcode
+     */
+    str(const char* s);
+    /**
+     * @brief Construct from a pointer and explicit length.
+     *
+     * @param s Pointer to string data.
+     * @param len Number of characters.
+     *
+     * @code str s = str("binary data", 10); @endcode
+     */
+    str(const char* s, sizeT len);
+    /**
+     * @brief Construct from a mutable C string.
+     *
+     * @param s Mutable null-terminated string.
+     *
+     * @code char buf[] = "world"; str s(buf); @endcode
+     */
+    str(char* s);
+    /**
+     * @brief Construct from a `std::string`.
+     *
+     * @param s Standard C++ string.
+     *
+     * @code str s = std::string("hello"); @endcode
+     */
+    str(::std::string s);
+    /**
+     * @brief Construct from a tagged value (ex-boxing representation).
+     *
+     * Handles `ssoStr`, `symbol`, and other tags. Falls back to `""`
+     * for unrecognized tags.
+     *
+     * @param v A 64-bit tagged value.
+     *
+     * @code taggedValue tv = boxSSO("hi", 2); str s(tv); @endcode
+     */
+    str(::ESLowcode::taggedValue v);
+    /**
+     * @brief Construct from an `any` value.
+     *
+     * Unwraps the internal `taggedValue` and delegates to the
+     * `taggedValue` constructor.
+     *
+     * @param val An `any` instance.
+     *
+     * @code any a = ...; str s(a); @endcode
+     */
+    str(any val);
+
+    str &operator=(str other);
+    str &operator=(any other);
+    str &operator=(const char* s);
+    str &operator=(char* s);
+
+    bool operator==(const str &other) const;
+    bool operator==(char* other) const;
+    bool operator==(const char* other) const;
+    bool operator==(std::string &other) const;
+
+    bool operator!=(str &other) const;
+    bool operator!=(char* other) const;
+    bool operator!=(const char* other) const;
+    bool operator!=(std::string &other) const;
+
+    char operator[](sizeT index);
+
+    /**
+     * @brief Returns the string length in characters.
+     *
+     * Looks up the length from the ALAR using `localAtom`.
+     *
+     * @return Number of characters.
+     *
+     * @code str s = "hello"; sizeT len = s.length(); // 5 @endcode
+     */
+    sizeT length();
+    /**
+     * @brief Returns the string length in characters.
+     *
+     * Looks up the length from the ALAR using `localAtom`.
+     *
+     * @return Number of characters.
+     *
+     * @code str s = "hello"; sizeT len = s.length(); // 5 @endcode
+     */
+    const sizeT length() const;
+
+    /**
+     * @brief Returns a pointer to the underlying null-terminated character data.
+     *
+     * The returned pointer is valid as long as this `str` is not mutated.
+     *
+     * @return `const char*` to the internal string data.
+     *
+     * @code str s = "hello"; const char* c = s.cStr(); @endcode
+     */
+    const char* cStr();
+    /**
+     * @brief Returns a pointer to the underlying null-terminated character data.
+     *
+     * The returned pointer is valid as long as this `str` is not mutated.
+     *
+     * @return `const char*` to the internal string data.
+     *
+     * @code str s = "hello"; const char* c = s.cStr(); @endcode
+     */
+    const char* cStr() const;
+
+    /**
+     * @brief Extract a substring starting at @p position.
+     *
+     * @param position Zero-based index of the first character.
+     * @param charCount Number of characters to extract (default: 1).
+     * @return A new `str` containing the extracted portion.
+     * @throws Calls `es::raiseble::panic` if the range is out of bounds.
+     *
+     * @code str s = "Hello, World!";
+     *       str sub = s.substr(7, 5);   // "World"
+     *       str ch  = s.substr(0, 1);   // "H"
+     * @endcode
+     */
+    str substr(sizeT position, sizeT charCount = 1);
+
+    /**
+     * @brief Returns a new string with all characters uppercased.
+     *
+     * Uses `std::toupper` for each character. Non-alphabetic characters
+     * are passed through unchanged.
+     *
+     * @return New `str` in uppercase.
+     *
+     * @code str s = "hello"; str u = s.upper(); // "HELLO" @endcode
+     */
+    str upper();
+    /**
+     * @brief Returns a new string with all characters uppercased.
+     *
+     * Uses `std::toupper` for each character. Non-alphabetic characters
+     * are passed through unchanged.
+     *
+     * @return New `str` in uppercase.
+     *
+     * @code str s = "hello"; str u = s.upper(); // "HELLO" @endcode
+     */
+    str upper() const;
+
+    /**
+     * @brief Returns a new string with all characters lowercased.
+     *
+     * Uses `std::tolower` for each character. Non-alphabetic characters
+     * are passed through unchanged.
+     *
+     * @return New `str` in lowercase.
+     *
+     * @code str s = "HELLO"; str l = s.lower(); // "hello" @endcode
+     */
+    str lower();
+    /**
+     * @brief Returns a new string with all characters lowercased.
+     *
+     * Uses `std::tolower` for each character. Non-alphabetic characters
+     * are passed through unchanged.
+     *
+     * @return New `str` in lowercase.
+     *
+     * @code str s = "HELLO"; str l = s.lower(); // "hello" @endcode
+     */
+    str lower() const;
+
+    /**
+     * @brief Find the first occurrence of substring @p sub.
+     *
+     * Uses `std::search` for short substrings (< 8 chars) and
+     * `std::boyer_moore_searcher` for longer ones.
+     *
+     * @param sub Substring to search for.
+     * @param pos Zero-based index to start searching from (default: 0).
+     * @return Index of the first occurrence, or `NPOS` if not found.
+     *
+     * @code str s = "Hello, World!";
+     *       sizeT idx = s.find("World");  // 7
+     *       sizeT notFound = s.find("xyz"); // NPOS
+     * @endcode
+     */
+    sizeT find(const str &sub, sizeT pos = 0) const;
+    /**
+     * @brief Find the first occurrence of character @p c.
+     *
+     * Uses `std::memchr` for efficient single-character search.
+     *
+     * @param c Character to search for.
+     * @param pos Zero-based index to start searching from (default: 0).
+     * @return Index of the first occurrence, or `NPOS` if not found.
+     *
+     * @code str s = "Hello"; sizeT idx = s.find('l'); // 2 @endcode
+     */
+    sizeT find(char c, sizeT pos = 0) const;
+
+    /**
+     * @brief Replace a range of characters with another string.
+     *
+     * Replaces `count` characters starting at index `pos` with the contents of `with`.
+     * Performs clamping like `std::string::replace`: if `pos > length()`, it is
+     * treated as `length()`; if `count` exceeds the remaining tail, it is truncated.
+     * Single allocation, two `memcpy` calls, no search.
+     *
+     * @param pos   Zero-based index at which the replacement begins.
+     * @param count Number of characters to remove (clamped to the remaining tail).
+     * @param with  String whose contents replace the removed range.
+     * @return New string with the specified range replaced.
+     *
+     * @code str s = "Hello"; str r = s.replace(1, 3, "i"); // "Hio" @endcode
+     */
+    str replace(sizeT pos, sizeT count, const str &with) const;
+    /**
+     * @brief Replace all non-overlapping occurrences of @p from with @p to.
+     *
+     * Two-pass algorithm: first counts occurrences without allocating, then
+     * allocates the exact-size buffer and copies chunks in a single pass.
+     * If @p from is empty, returns an unmodified copy (avoids infinite loop).
+     * If no occurrences are found, returns an unmodified copy.
+     *
+     * @param from Substring to search for (must be non-empty to have effect).
+     * @param to   Replacement string.
+     * @return New string with every non-overlapping occurrence replaced.
+     *
+     * @code str s = "aaa"; str r = s.replace("aa", "b"); // "ba" @endcode
+     */
+    str replace(const str &from, const str &to) const;
+
+    /**
+     * @brief Count occurrences of a single character.
+     *
+     * Uses `std::memchr` in a loop for SIMD-accelerated scanning.
+     * No allocations; single pass over the string.
+     *
+     * @param c Character to count.
+     * @return Number of times @p c appears in the string.
+     *
+     * @code str s = "banana"; sizeT n = s.count('a'); // 3 @endcode
+     */
+    sizeT count(char c) const;
+    /**
+     * @brief Count non-overlapping occurrences of @p sub.
+     *
+     * Uses `memchr` + `memcmp` for efficient searching. Occurrences do not
+     * overlap: for `"aaaa"` and `"aa"` the result is `2`, not `3`.
+     * An empty @p sub yields `length() + 1` (matches in every position, Python-style).
+     *
+     * @param sub Substring to count.
+     * @return Number of non-overlapping occurrences of @p sub.
+     *
+     * @code str s = "aaaa"; sizeT n = s.count("aa"); // 2 @endcode
+     */
+    sizeT count(const str &sub) const;
+    /**
+     * @brief Count overlapping occurrences of @p sub.
+     *
+     * Like `count(const str&)`, but advances by one character after each match
+     * instead of by the pattern length. For `"aaaa"` and `"aa"` the result is `3`.
+     * An empty @p sub yields `length() + 1`.
+     *
+     * @param sub Substring to count.
+     * @return Number of overlapping occurrences of @p sub.
+     *
+     * @code str s = "aaaa"; sizeT n = s.countOverlapping("aa"); // 3 @endcode
+     */
+    sizeT countOverlapping(const str &sub) const;
+
+    /**
+     * @brief Count the number of parts `split(delim)` would produce.
+     *
+     * Returns the number of delimiters plus one. Uses `std::memchr` for
+     * SIMD-accelerated scanning. No allocations; single pass over the string.
+     * An empty string yields `1` (one empty part).
+     *
+     * @param delim Delimiter character.
+     * @return Number of parts that `split(delim)` would yield (≥ 1).
+     *
+     * @code str s = "a,b,c"; sizeT n = s.countSplits(','); // 3 @endcode
+     */
+    sizeT countSplits(char delim) const;
+    /**
+     * @brief Count the number of parts `split(delim)` would produce.
+     *
+     * Returns the number of non-overlapping delimiter occurrences plus one.
+     * An empty @p delim yields `1` (the whole string is one part).
+     * An empty string yields `1` (one empty part).
+     *
+     * @param delim Delimiter substring.
+     * @return Number of parts that `split(delim)` would yield (≥ 1).
+     *
+     * @code str s = "a::b::c"; sizeT n = s.countSplits("::"); // 3 @endcode
+     */
+    sizeT countSplits(const str &delim) const;
+
+    /**
+     * @brief Split the string into a single part (no delimiter).
+     *
+     * Returns an iterable view containing the whole string as one part.
+     * Zero-copy: parts reference the original buffer, no characters are copied.
+     *
+     * @return Iterator over one `str` equal to `*this`.
+     *
+     * @code str s = "Hello"; auto parts = s.split(); // ["Hello"] @endcode
+     */
+    ::es::dynIter<char> split() const;
+    /**
+     * @brief Split the string by a delimiter character.
+     *
+     * Produces parts between occurrences of @p delim. Every part is preserved,
+     * including leading, trailing, and consecutive empty parts: `"a,,b"` yields
+     * `["a", "", "b"]`, and `"a,"` yields `["a", ""]`.
+     * An empty string yields one empty part.
+     *
+     * @param delim Delimiter character.
+     * @return Iterator over the resulting parts.
+     *
+     * @code str s = "a,b,c"; auto parts = s.split(','); // ["a", "b", "c"] @endcode
+     */
+    ::es::dynIter<str> split(char delim) const;
+    /**
+     * @brief Split the string by a delimiter substring.
+     *
+     * Produces parts between non-overlapping occurrences of @p delim.
+     * Every part is preserved, including leading, trailing, and consecutive
+     * empty parts. An empty @p delim yields the whole string as a single part.
+     *
+     * @param delim Delimiter substring (must be non-empty to actually split).
+     * @return Iterator over the resulting parts.
+     *
+     * @code str s = "a::b::c"; auto parts = s.split("::"); // ["a", "b", "c"] @endcode
+     */
+    ::es::dynIter<str> split(str delim) const;
+
+
+};

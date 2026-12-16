@@ -1,4 +1,5 @@
 .gigacode/
+.gigacode_vsc/
 .vscode/
 tests/
 

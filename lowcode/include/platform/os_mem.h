@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-// OS memory management | Взаимодействие с памятью ОС
-// ==================================================
+// OS memory management — platform-specific virtual memory operations.
+// Wraps Windows VirtualAlloc/VirtualProtect and POSIX mmap/mprotect/munmap
+// to provide a unified API for page allocation, commitment, protection,
+// and release.
+
 #pragma once
 
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #if defined(_WIN32) || defined(_WIN64)
     #ifndef ESL_OS_WINDOWS
@@ -19,13 +22,15 @@
     #include <sys/mman.h>
 #endif
 
-// PAGES PERMISSIONS FOR ALLOCATION
-enum class PagePermissions { // for allocation
-    Read,                    // Read-only page
-    ReadExecute,              // Read&Execute-only
-    ReadWrite,               // Can't be executed, read and write allowed
-    ReadWriteExecute,        // Can be executed, read and written
-    NoAccess,                // No Access
+/**
+ * @brief Memory page protection flags for allocatePages / protectPages.
+ */
+enum class PagePermissions {
+    Read,            ///< Read-only page.
+    ReadExecute,     ///< Read and execute (no write).
+    ReadWrite,       ///< Read and write (no execute).
+    ReadWriteExecute,///< Read, write, and execute.
+    NoAccess,        ///< No access (typically used for guard pages).
 };
 
 namespace ESLowcode {

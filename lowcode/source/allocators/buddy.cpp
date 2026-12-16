@@ -149,7 +149,7 @@ BuddyAllocator::BuddyAllocator(size_t size, bool GC) {
     bool weCantPutIt = size + sizeof(BlockHeader) > (1U << stuff::MAX_ORDER);
     if (size == 0 || weCantPutIt) return nullptr;
     
-    uint8_t targetOrder = sizeToOrder(size);
+    uint8_t targetOrder = sizeToOrder(size + sizeof(BlockHeader));
 
     // looking for a bin
     size_t targetIdx = getIndexByOrder(targetOrder);

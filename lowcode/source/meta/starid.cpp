@@ -2,7 +2,7 @@
 
 namespace ESLowcode {
 
-ALAR::ALAR(::ESLowcode::MetaArena* arenaCreatingIn, ushort starIDMaxCount) {
+ALAR::ALAR(::ESLowcode::MetaArena* arenaCreatingIn, uint starIDMaxCount) {
     if (arenaCreatingIn == nullptr) [[unlikely]] {
         ::es::raiseble::panic(
             ::es::ErrorCode::InternalError,
@@ -82,7 +82,7 @@ ALAR::ALAR(::ESLowcode::MetaArena* arenaCreatingIn, ushort starIDMaxCount) {
     this->starIDMaxCount = starIDMaxCount;
 }
 
-atom ALAR::numToStarId(ushort num) {
+atom ALAR::numToStarId(uint num) {
     char buffer[8]; // "*xxxxxx\0"
     buffer[0] = '*';
 
@@ -101,8 +101,8 @@ atom ALAR::numToStarId(ushort num) {
     return charToAtom(buffer);
 }
 
-ushort ALAR::starIdToNum(atom starID) {
-    return static_cast<ushort>(starID & stuff::stringFlags::STARID_INDEX_MASK);
+uint ALAR::starIdToNum(atom starID) {
+    return static_cast<uint>(starID & stuff::stringFlags::STARID_INDEX_MASK);
 }
 
 atom ALAR::getNewStarId() {
@@ -123,7 +123,7 @@ atom ALAR::getStarIdOf(const char* raw, sizeT length) {
 
     const uint64_t targetHash = stuff::hashString(raw, length);
 
-    for (ushort i = 0; i < createdPlacesCount; i++) {
+    for (uint i = 0; i < createdPlacesCount; i++) {
         if (idmap[i] == 0) continue;
 
         if (hashCache[i] == targetHash) {
@@ -153,7 +153,7 @@ atom ALAR::staridize(char* text, sizeT length) {
     if (forFound != brokenAtom) return forFound;
 
     // slow path
-    ushort i = 0;
+    uint i = 0;
     while (i < starIDMaxCount && idmap[i] != 0) {
         i++;
     }
@@ -201,7 +201,7 @@ atom ALAR::staridize(char* text, sizeT length) {
 }
 
 const char* ALAR::getRaw(atom starId) {
-    ushort idx = starIdToNum(starId);
+    uint idx = starIdToNum(starId);
     if (starId == brokenAtom || idx < createdPlacesCount) {
         return *(this->placelist[idx].ptr);
     }
@@ -209,7 +209,7 @@ const char* ALAR::getRaw(atom starId) {
 }
 
 sizeT ALAR::lenOf(atom starID) {
-    ushort idx = starIdToNum(starID);
+    uint idx = starIdToNum(starID);
     if (starID == brokenAtom || idx < createdPlacesCount) {
         return this->placelist[idx].len();
     }
@@ -218,7 +218,7 @@ sizeT ALAR::lenOf(atom starID) {
 
 sizeT ALAR::sweepPlaces() {
     sizeT killed = 0;
-    for (ushort i = 0; i < createdPlacesCount; i++) {
+    for (uint i = 0; i < createdPlacesCount; i++) {
         if (idmap[i] != 0 && !placelist[i].isMarkedAlive()) {
             StarPlace place = placelist[i];
             arena->metarecycle(*place.ptr, place.len());

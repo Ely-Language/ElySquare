@@ -1,68 +1,81 @@
 // SPDX-License-Identifier: MIT
-
 #pragma once
 
 #include <cstdint>
 
-// camelCase CONSTANT_VALUE
+#include "strings/str.h"
+
+/**
+ * @brief Type aliases for the ElySquare runtime.
+ *
+ * Provides compact type names used throughout the codebase:
+ * - Integer types: byte, ubyte, ushort, uint, more, umore, sizeT
+ * - Float types: flt (double), noised (double, in-progress)
+ * - String types: str, atom
+ * - Sentinel types: sentinel, null, undefined
+ */
 
 // INT ========================================================================
 
-// 8-bit int
+/// 8-bit signed integer.
 typedef int8_t byte;
 
-// typedef signed short short; // ALREADY EXISTS IN C++ WITH THE SAME WEIGHT
-
-// typedef signed int int; // ALREADY EXISTS IN C++ WITH THE SAME WEIGHT
-
-// 64-bit int
+/// 64-bit signed integer (extended precision).
 typedef signed long long more;
 
-// unsigned 8-bit int
+/// 8-bit unsigned integer.
 typedef uint8_t ubyte;
 
-// unsigned 16-bit int
+/// 16-bit unsigned integer.
 typedef unsigned short ushort;
 
-// unsigned 32-bit int
+/// 32-bit unsigned integer.
 typedef unsigned int uint;
 
-// unsigned 64-bit int
+/// 64-bit unsigned integer.
 typedef unsigned long long umore;
 
-// Ely size_t analog
+/// Ely's size type — alias for std::size_t.
 typedef size_t sizeT;
 
 // FLOAT ==========================================================================
 
-// inwork
+/// Floating-point type (in-progress, currently same as flt).
 typedef double noised;
 
-// basic float ely type
+/// Basic floating-point type — IEEE 754 double.
 typedef double flt;
 
 // STR ============================================================================
 
-// TODO while base level
+/// Ely string type — reference to the str class.
+typedef class alignas(8) str;
 
+/// Atom type — 32-bit interned string identifier.
 typedef uint32_t atom;
 
+/// Sentinel value for broken/corrupted atoms.
 const atom brokenAtom = UINT32_MAX;
 
 // NULL ===========================================================================
 
+/// Opaque sentinel type.
 typedef void sentinel;
 
-// empty value
+/// Null sentinel value type.
 typedef sentinel null;
 
-// undefined value
+/// Undefined sentinel value type.
 typedef sentinel undefined;
 
+/**
+ * @brief Sentinel state enumeration.
+ */
 enum SentinelState : uint8_t {
-    null,
-    undefined
+    null,       ///< Represents null/nil.
+    undefined   ///< Represents undefined/uninitialized.
 };
 
+/// Sentinel value for invalid indices.
 #define invalidIndex UINT16_MAX
 

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 
+// Atomic operations — cross-platform wrappers for compare-and-swap,
+// fetch-and-add, load/store, memory fences, and CPU pause instructions.
+// Supports MSVC (_Interlocked*) and GCC/Clang (__atomic builtins).
+
 #pragma once
 
 #include <stdint.h>
@@ -27,11 +31,13 @@ inline bool atomicCompareExchange(
 ) {
 // MSVC
 #if defined(ESL_COMPILER_MSVC)
-    uint64_t initial = static_cast<uint64_t>((_InterlockedCompareExchange64(
-        reinterpret_cast<volatile __int64*>(destination),
-        static_cast<__int64>(desired),
-        static_cast<__int64>(*expected)
-    ))
+    uint64_t initial = static_cast<uint64_t>(
+        _InterlockedCompareExchange64(
+            reinterpret_cast<volatile __int64*>(destination),
+            static_cast<__int64>(desired),
+            static_cast<__int64>(*expected)
+        )
+    )
     if (initial == *expected) {
         return true;
     } else {
@@ -76,7 +82,7 @@ return static_cast<int64_t>(__atomic_fetch_add(destination, value, __ATOMIC_SEQ_
 
 // Very difficult thing
 // Lets us manage threading tasks 
-void memoryFence(MemoryOrder order) {
+inline void memoryFence(MemoryOrder order) {
 #if defined(ESL_COMPILER_MSVC)
     switch (order) {
         case MemoryOrder::Acquire:
@@ -105,6 +111,30 @@ void memoryFence(MemoryOrder order) {
     #ifdef ES_DEBUG_FLAG
         #error "Unsupported compiler"
     #endif
+#endif
+}
+
+// atomic load (reading) with acquire
+inline uint64_t atomicLoad(volatile uint64_t* src) {
+#if defined(ESL_COMPILER_MSVC)
+    uint64_t v = *src;
+    _ReadWriteBarrier();
+    return v;
+#elif defined(ESL_COMPILER_GCC_CLANG)
+    return __atomic_load_n(src, __ATOMIC_ACQUIRE);
+#endif
+}
+
+// CPU pause 
+inline void cpuPause() {
+#if defined(ESL_COMPILER_MSVC) && (defined(_M_X64) || defined(_M_IX86))
+    __mm_pause();
+#elif defined(ESL_COMPILER_GCC_CLANG) && (defined(__x86_64__) || defined(__i386__))
+    __builtin_ia32_pause();
+#elif defined(ESL_COMPILER_GCC_CLANG) && defined(__aarch64__)
+    __asm__ __volatile__("yield" ::: "memory");
+#else
+    // yap
 #endif
 }
 

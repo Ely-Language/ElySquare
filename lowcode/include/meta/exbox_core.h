@@ -1,66 +1,134 @@
 // SPDX-License-Identifier: MIT
 
+// Ex-Boxing — 64-bit value representation with 3-bit type tags.
+// Packs GC pointers, fixnums (61-bit), floats (50-bit mantissa), booleans,
+// SSO strings (≤7 chars), atoms, FFI pointers, and null/sentinel values
+// into a single machine word for fast type dispatch.
+
 #pragma once
 
-// EX-BOXING
-// dynamic by tagging first 3 bits
-#include <cstdint>
 #include <bit>
+#include <cstdint>
 #include <cstring>
 
 #include "backend/include/typing/typing.hpp"
-#include "include/errors/panic.h"
-#include "include/errors/error_codes.h"
+#include "errors/error_codes.h"
+#include "errors/panic.h"
 
-#define TAG_MASK 0x7ULL         // 111 - MASK (selects all 3 first bits)
+/**
+ * @brief Mask for the 3-bit type tag (bits 0–2).
+ */
+#define TAG_MASK 0x7ULL
+
+/**
+ * @brief Mask to extract the payload (clears the 3-bit tag).
+ */
 #define PTR_MASK ~0x7ULL
+
+/**
+ * @brief Exponent mask for double-precision float detection.
+ */
 #define EXP_MASK 0x7FF0000000000000ULL
 
-#define TAG_GC_PTR 0x00ULL      // 000 (0) - ptr (big object)
-#define TAG_FIXNUM 0x01ULL      // 001 (1) - int
-#define TAG_FLTNUM 0x02ULL      // 010 (2) - flt (float)
-#define TAG_BOOL_SCALAR 0x03ULL // 011 (3) - bool & short scalars
-#define TAG_SSOSTR 0x04ULL      // 100 (4) - short string (<7 ASCII symbols + len)
-#define TAG_SYMBOL 0x05ULL      // 101 (5) - HASH identifier (symbol/atom for Shape)
-#define TAG_RAWFFI 0x06ULL      // 110 (6) - Raw C/FFI ptr outside GC control
-#define TAG_NOTHING 0x07ULL     // 111 (7) - Undefined/Null/void ~= void
+/** Tag 000: GC-managed pointer to a large object. */
+#define TAG_GC_PTR 0x00ULL
+/** Tag 001: 61-bit signed integer (fixnum). */
+#define TAG_FIXNUM 0x01ULL
+/** Tag 010: IEEE 754 double with lossy 50-bit mantissa. */
+#define TAG_FLTNUM 0x02ULL
+/** Tag 011: Boolean or short scalar. */
+#define TAG_BOOL_SCALAR 0x03ULL
+/** Tag 100: Short string (≤7 ASCII chars + length). */
+#define TAG_SSOSTR 0x04ULL
+/** Tag 101: Interned atom / symbol (hash identifier for Shapes). */
+#define TAG_SYMBOL 0x05ULL
+/** Tag 110: Raw C/FFI pointer (outside GC control). */
+#define TAG_RAWFFI 0x06ULL
+/** Tag 111: Sentinel — null or undefined. */
+#define TAG_NOTHING 0x07ULL
 
 namespace ESLowcode {
 
+/**
+ * @brief 64-bit tagged value — the fundamental value representation in Ely.
+ *
+ * The top 61 bits hold the payload; the bottom 3 bits hold the type tag.
+ * This enables fast type dispatch via simple bitwise operations.
+ */
 typedef unsigned long long taggedValue;
 
+/**
+ * @brief Type tag enumeration — maps to the 3-bit tag values.
+ */
 enum TypeTag : uint8_t {
-    gcPtr = 0,
-    fixNum = 1,
-    fltNum = 2,
-    boolOrScalar = 3,
-    ssoStr = 4,
-    symbol = 5,
-    rawOrFFI = 6,
-    nothing = 7
+    gcPtr = 0,       ///< GC-managed pointer.
+    fixNum = 1,      ///< 61-bit signed integer.
+    fltNum = 2,      ///< IEEE 754 double.
+    boolOrScalar = 3,///< Boolean or short scalar.
+    ssoStr = 4,      ///< Short string (≤7 chars).
+    symbol = 5,      ///< Interned atom/symbol.
+    rawOrFFI = 6,    ///< Raw C/FFI pointer.
+    nothing = 7      ///< Sentinel (null/undefined).
 };
 
+/**
+ * @brief Extract the TypeTag from a raw 8-bit tag value.
+ * @param tag Raw tag byte.
+ * @return The corresponding TypeTag.
+ */
 inline TypeTag getTypeTagByTag(uint8_t tag) {
     return static_cast<TypeTag>(tag & TAG_MASK);
 }
 
+// ---------------------------------------------------------------------------
 // TAG IDENTIFICATION
+// ---------------------------------------------------------------------------
 
+/**
+ * @brief Extract the type tag from a taggedValue.
+ * @param rawValue The 64-bit tagged value.
+ * @return The TypeTag encoded in bits 0–2.
+ */
 inline TypeTag extractTag(taggedValue rawValue) {
     return static_cast<TypeTag>(rawValue & TAG_MASK);
-} 
+}
 
+/**
+ * @brief Check if a taggedValue is a GC pointer.
+ * @param rawValue The 64-bit tagged value.
+ * @return true if the tag is TAG_GC_PTR.
+ */
 inline bool isGCPointer(taggedValue rawValue) {
     return (rawValue & TAG_MASK) == TAG_GC_PTR;
 }
 
+// ---------------------------------------------------------------------------
 // GC POINTERS MANAGEMENT
+// ---------------------------------------------------------------------------
+
+/**
+ * @brief Header for GC-managed objects (opaque).
+ */
 typedef void GCObjectHeader;
 
+/**
+ * @brief Extract a raw GC pointer from a taggedValue.
+ * @param rawValue The tagged value.
+ * @return The untagged pointer.
+ */
 inline GCObjectHeader* extractGCPointer(taggedValue rawValue) {
     return reinterpret_cast<GCObjectHeader*>(rawValue & PTR_MASK);
 }
 
+/**
+ * @brief Box a GC pointer into a taggedValue.
+ *
+ * Clears the bottom 3 bits of the address and sets TAG_GC_PTR.
+ * In DEBUG builds, warns if the pointer is not 8-byte aligned.
+ *
+ * @param ptr Pointer to a GC-managed object.
+ * @return Tagged value containing the pointer.
+ */
 inline taggedValue boxGCPointer(GCObjectHeader* ptr) {
     auto addr = reinterpret_cast<uintptr_t>(ptr);
 #ifdef DEBUG
@@ -76,19 +144,46 @@ inline taggedValue boxGCPointer(GCObjectHeader* ptr) {
     return (addr & PTR_MASK) | TAG_GC_PTR;
 }
 
-// FLOATS (Lossy 50-bit mantissa floating point boxing)
+// ---------------------------------------------------------------------------
+// FLOATS — Lossy 50-bit mantissa floating-point boxing
+// ---------------------------------------------------------------------------
 
+/**
+ * @brief Box a double into a taggedValue with lossy 50-bit mantissa.
+ *
+ * Stores the IEEE 754 bit pattern with TAG_FLTNUM in the bottom 3 bits.
+ * Precision is reduced to 50-bit mantissa to leave room for tagging.
+ *
+ * @param value The double to box.
+ * @return Tagged value containing the float.
+ */
 inline taggedValue boxFloat(flt value) {
     uint64_t bits = ::std::bit_cast<uint64_t>(value);
     return (bits & PTR_MASK) | TAG_FLTNUM;
 }
 
+/**
+ * @brief Unbox a taggedValue back to a double.
+ * @param rawValue The tagged value (must have TAG_FLTNUM).
+ * @return The unboxed double.
+ */
 inline flt unboxFlt(taggedValue rawValue) {
     return ::std::bit_cast<flt>(rawValue & PTR_MASK);
 }
 
-// SSO & ATOMS
+// ---------------------------------------------------------------------------
+// SSO (Short String Optimization) & ATOMS
+// ---------------------------------------------------------------------------
 
+/**
+ * @brief Box a short string (≤7 ASCII chars) into a taggedValue.
+ *
+ * Layout (little-endian): [length (3 bits)] [tag (3 bits)] [7 bytes of string data]
+ *
+ * @param string Pointer to the string data.
+ * @param length Number of characters (clamped to 7).
+ * @return Tagged value containing the SSO string.
+ */
 inline taggedValue boxSSO(const char* string, uint8_t length) {
     if (length > 7) {
 #ifdef DEBUG
@@ -116,10 +211,21 @@ inline taggedValue boxSSO(const char* string, uint8_t length) {
     return result;
 }
 
+/**
+ * @brief Extract a single character from an SSO-tagged value.
+ * @param rawValue The tagged value.
+ * @param index Character index (0–6).
+ * @return The character at the given index.
+ */
 inline char unboxSSOChar(taggedValue rawValue, uint8_t index) {
     return static_cast<char>((rawValue >> (8 + (index * 8))) & 0xFFULL);
 }
 
+/**
+ * @brief Unbox an SSO string into a null-terminated buffer.
+ * @param rawValue The tagged value.
+ * @param outBuffer Destination buffer (must hold at least 8 bytes).
+ */
 inline void unboxSSOString(taggedValue rawValue, char* outBuffer) {
     uint8_t length = static_cast<uint8_t>((rawValue >> 3) & 0x1FULL);
 
@@ -133,14 +239,32 @@ inline void unboxSSOString(taggedValue rawValue, char* outBuffer) {
     outBuffer[length] = '\0';
 }
 
+/**
+ * @brief Box an atom (interned string identifier) into a taggedValue.
+ * @param stringHash The 32-bit atom value.
+ * @return Tagged value with TAG_SYMBOL.
+ */
 inline taggedValue boxAtom(atom stringHash) {
     return (static_cast<taggedValue>(stringHash) << 3) | TAG_SYMBOL;
 }
 
+/**
+ * @brief Unbox a symbol-tagged value back to an atom.
+ * @param rawValue The tagged value (must have TAG_SYMBOL).
+ * @return The 32-bit atom.
+ */
 inline atom unboxAtom(taggedValue rawValue) {
     return static_cast<uint32_t>(rawValue >> 3);
 }
 
+/**
+ * @brief Box a raw C/FFI pointer (outside GC control).
+ *
+ * In DEBUG builds, warns if the pointer is not 8-byte aligned.
+ *
+ * @param rawCPointer The raw C pointer.
+ * @return Tagged value with TAG_RAWFFI.
+ */
 inline taggedValue boxForeign(void* rawCPointer) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(rawCPointer);
     #ifdef DEBUG
@@ -156,40 +280,86 @@ inline taggedValue boxForeign(void* rawCPointer) {
     return (addr & PTR_MASK) | TAG_RAWFFI;
 }
 
+/**
+ * @brief Unbox a raw FFI pointer from a taggedValue.
+ * @param rawValue The tagged value (must have TAG_RAWFFI).
+ * @return The raw C pointer.
+ */
 inline void* unboxForeign(taggedValue rawValue) {
     return reinterpret_cast<void*>(rawValue & PTR_MASK);
 }
 
+/**
+ * @brief Create a sentinel value (null or undefined).
+ * @param state The sentinel state.
+ * @return Tagged value with TAG_NOTHING.
+ */
 inline taggedValue makeSentinel(SentinelState state) {
     return (static_cast<taggedValue>(state) << 3) | TAG_NOTHING;
 }
 
-// FIXNUM (61-bit signed integer)
+// ---------------------------------------------------------------------------
+// FIXNUM — 61-bit signed integer boxing
+// ---------------------------------------------------------------------------
 
+/**
+ * @brief Box a 64-bit integer into a taggedValue (truncates to 61 bits).
+ * @param value The integer to box.
+ * @return Tagged value with TAG_FIXNUM.
+ */
 inline taggedValue boxFixnum(int64_t value) {
     return (static_cast<taggedValue>(value) << 3) | TAG_FIXNUM;
 }
 
+/**
+ * @brief Unbox a fixnum-tagged value back to a 64-bit integer.
+ * @param rawValue The tagged value (must have TAG_FIXNUM).
+ * @return The unboxed signed integer (sign-extended from 61 bits).
+ */
 inline int64_t unboxFixnum(taggedValue rawValue) {
     return static_cast<int64_t>(rawValue) >> 3;
 }
 
+// ---------------------------------------------------------------------------
 // BOOL & SCALARS
+// ---------------------------------------------------------------------------
 
+/**
+ * @brief Box a boolean into a taggedValue.
+ * @param value The boolean value.
+ * @return Tagged value with TAG_BOOL_SCALAR.
+ */
 inline taggedValue boxBool(bool value) {
     return (static_cast<taggedValue>(value) << 3) | TAG_BOOL_SCALAR;
 }
 
+/**
+ * @brief Unbox a boolean from a taggedValue.
+ * @param rawValue The tagged value (must have TAG_BOOL_SCALAR).
+ * @return The unboxed boolean.
+ */
 inline bool unboxBool(taggedValue rawValue) {
     return static_cast<bool>((rawValue >> 3) & 0x01);
 }
 
-// SENTINEL
+// ---------------------------------------------------------------------------
+// SENTINEL CHECKS
+// ---------------------------------------------------------------------------
 
+/**
+ * @brief Check if a taggedValue is the undefined sentinel.
+ * @param rawValue The tagged value.
+ * @return true if it represents undefined.
+ */
 inline bool isUndefined(taggedValue rawValue) {
     return rawValue == makeSentinel(SentinelState::undefined);
 }
 
+/**
+ * @brief Check if a taggedValue is the null sentinel.
+ * @param rawValue The tagged value.
+ * @return true if it represents null.
+ */
 inline bool isNull(taggedValue rawValue) {
     return rawValue == makeSentinel(SentinelState::null);
 }

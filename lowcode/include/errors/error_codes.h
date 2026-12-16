@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: MIT
 
-// error codes
-// ===============
+// Error codes — enumerated error identifiers used throughout ElySquare.
+// Each code maps to a specific failure category for structured error handling.
+
 #pragma once
 
 namespace es {
 
-// different error codes for ElySquare
+/**
+ * @brief Error categorization for structured panic/warning reporting.
+ */
 enum class ErrorCode {
-    Success=0,               // 0 - no errors
-    OutOfMemory=1,           // 1 - virtual memory pool out of space
-    DanglingPointerAccess=2, // 2 - accessing a pointer that has been freed
-    TypeNotRegistered=3,     // 3 - serialized/unpacked type not registered
-    MailboxKeyNotFound=4,    // 4 - mailboxes key not found
-    SafepointTimeout=5,      // 5 - thread didn't recognized GC stop command
-    ContainerContainsOther=6,// 6 - this container has no thing with that property
-    InternalError=7,         // 7 - any bug with es code 
-    RuntimeError=8,          // 9 - dev-use
+    Success         = 0,   ///< Operation completed without errors.
+    OutOfMemory     = 1,   ///< Virtual memory pool exhausted.
+    DanglingPointer = 2,   ///< Access to a pointer that has been freed.
+    TypeNotRegistered = 3, ///< Serialized or unpacked type not registered.
+    MailboxKeyNotFound = 4,///< Mailbox lookup key does not exist.
+    SafepointTimeout  = 5, ///< Thread did not respond to GC stop request in time.
+    ContainerMismatch = 6, ///< Container does not contain the expected property.
+    InternalError     = 7, ///< Internal system bug or invariant violation.
+    RuntimeError      = 8, ///< Runtime error (developer-facing diagnostic).
 };
 
 }

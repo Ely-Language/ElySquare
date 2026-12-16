@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-// panic mechanic
-// ===============
+// Panic and warning system — structured error reporting with file/line info.
+// `panic()` aborts execution; `warning()` logs a non-fatal issue.
+
 #pragma once
 
 #include <iostream>
-#include "include/errors/error_codes.h"
+
+#include "errors/error_codes.h"
 
 #if defined(_WIN32) || defined(_WIN64)
     #ifndef ESL_OS_WINDOWS

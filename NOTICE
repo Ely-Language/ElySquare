@@ -1,0 +1,12 @@
+Ely
+Copyright (c) 2026 Chebishh
+
+This product includes software developed by the Boost project
+(https://www.boost.org/).
+
+Specifically, the Ely runtime uses Boost.Context
+(https://github.com/boostorg/context) for context switching primitives.
+Boost.Context is Copyright (c) 2009-2023 Oliver Kowalke and contributors
+and is licensed under the Boost Software License, Version 1.0.
+The full license text is available in
+external/boost_context/LICENSE_1_0.txt

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 // Ex-Boxing — 64-bit value representation with 3-bit type tags.
-// Packs GC pointers, fixnums (61-bit), floats (50-bit mantissa), booleans,
-// SSO strings (≤7 chars), atoms, FFI pointers, and null/sentinel values
+// Packs GC pointers, fixnums (61-bit), floats (49-bit mantissa), booleans,
+// Error IDs, atoms, FFI pointers, and null/sentinel values
 // into a single machine word for fast type dispatch.
 
 #pragma once
@@ -34,18 +34,20 @@
 #define TAG_GC_PTR 0x00ULL
 /** Tag 001: 61-bit signed integer (fixnum). */
 #define TAG_FIXNUM 0x01ULL
-/** Tag 010: IEEE 754 double with lossy 50-bit mantissa. */
+/** Tag 010: IEEE 754 double with lossy 49-bit mantissa. */
 #define TAG_FLTNUM 0x02ULL
 /** Tag 011: Boolean or short scalar. */
 #define TAG_BOOL_SCALAR 0x03ULL
-/** Tag 100: Short string (≤7 ASCII chars + length). */
-#define TAG_SSOSTR 0x04ULL
+/** Tag 100: Error ID */
+#define TAG_ERROR 0x04ULL
 /** Tag 101: Interned atom / symbol (hash identifier for Shapes). */
 #define TAG_SYMBOL 0x05ULL
 /** Tag 110: Raw C/FFI pointer (outside GC control). */
 #define TAG_RAWFFI 0x06ULL
 /** Tag 111: Sentinel — null or undefined. */
 #define TAG_NOTHING 0x07ULL
+
+#define TAG_SSOSTR TAG_ERROR // deprecated alias
 
 namespace ESLowcode {
 
@@ -65,7 +67,7 @@ enum TypeTag : uint8_t {
     fixNum = 1,      ///< 61-bit signed integer.
     fltNum = 2,      ///< IEEE 754 double.
     boolOrScalar = 3,///< Boolean or short scalar.
-    ssoStr = 4,      ///< Short string (≤7 chars).
+    error = 4,      ///< Short string (≤7 chars).
     symbol = 5,      ///< Interned atom/symbol.
     rawOrFFI = 6,    ///< Raw C/FFI pointer.
     nothing = 7      ///< Sentinel (null/undefined).
@@ -145,15 +147,15 @@ inline taggedValue boxGCPointer(GCObjectHeader* ptr) {
 }
 
 // ---------------------------------------------------------------------------
-// FLOATS — Lossy 50-bit mantissa floating-point boxing
+// FLOATS — Lossy 49-bit mantissa floating-point boxing
 // ---------------------------------------------------------------------------
 
 /**
- * @brief Box a double into a taggedValue with lossy 50-bit mantissa.
+ * @brief Box a double into a taggedValue with lossy 49-bit mantissa.
  *
  * Stores the IEEE 754 bit pattern with TAG_FLTNUM in the bottom 3 bits.
- * Precision is reduced to 50-bit mantissa to leave room for tagging.
- *
+ * Precision is reduced to 49-bit mantissa to leave room for tagging.
+ * 
  * @param value The double to box.
  * @return Tagged value containing the float.
  */
@@ -172,71 +174,89 @@ inline flt unboxFlt(taggedValue rawValue) {
 }
 
 // ---------------------------------------------------------------------------
-// SSO (Short String Optimization) & ATOMS
+// ATOMS
 // ---------------------------------------------------------------------------
 
+/** THIS COMMENTED CODE IS LEGACY NOW""" */
+// /**
+//  * @brief Box a short string (≤7 ASCII chars) into a taggedValue.
+//  *
+//  * Layout (little-endian): [length (3 bits)] [tag (3 bits)] [7 bytes of string data]
+//  *
+//  * @param string Pointer to the string data.
+//  * @param length Number of characters (clamped to 7).
+//  * @return Tagged value containing the SSO string.
+//  */
+// inline taggedValue boxSSO(const char* string, uint8_t length) {
+//     if (length > 7) {
+// #ifdef DEBUG
+//         ::es::raiseble::warning(
+//             ::es::ErrorCode::ContainerContainsOther,
+//             "String is too long to be boxed like SSO str",
+//             "ElySquare/lowcode/meta/exbox_core.h",
+//             __LINE__
+//         );
+// #endif
+//         length = 7;
+//     }
+//     if (!string) return TAG_ERROR;
+
+//     taggedValue result = (static_cast<taggedValue>(length) << 3) | TAG_ERROR;
+
+//     if constexpr (std::endian::native == std::endian::little) [[likely]] {
+//         std::memcpy(reinterpret_cast<char*>(&result) + 1, string, length);
+//     } else {
+//         for (uint8_t i = 0; i < length; ++i) {
+//             result |= (static_cast<taggedValue>(static_cast<uint8_t>(string[i])) << (8 + (i * 8)));
+//         }
+//     }
+
+//     return result;
+// }
+// /**
+//  * @brief Extract a single character from an SSO-tagged value.
+//  * @param rawValue The tagged value.
+//  * @param index Character index (0–6).
+//  * @return The character at the given index.
+//  */
+// inline char unboxSSOChar(taggedValue rawValue, uint8_t index) {
+//     return static_cast<char>((rawValue >> (8 + (index * 8))) & 0xFFULL);
+// }
+
+// /**
+//  * @brief Unbox an SSO string into a null-terminated buffer.
+//  * @param rawValue The tagged value.
+//  * @param outBuffer Destination buffer (must hold at least 8 bytes).
+//  */
+// inline void unboxSSOString(taggedValue rawValue, char* outBuffer) {
+//     uint8_t length = static_cast<uint8_t>((rawValue >> 3) & 0x1FULL);
+
+//     if constexpr (std::endian::native == std::endian::little) [[likely]] {
+//         std::memcpy(outBuffer, reinterpret_cast<const char*>(&rawValue) + 1, length);
+//     } else {
+//         for (uint8_t i = 0; i < length; ++i) {
+//             outBuffer[i] = unboxSSOChar(rawValue, i);
+//         }
+//     }
+//     outBuffer[length] = '\0';
+// }
+
 /**
- * @brief Box a short string (≤7 ASCII chars) into a taggedValue.
- *
- * Layout (little-endian): [length (3 bits)] [tag (3 bits)] [7 bytes of string data]
- *
- * @param string Pointer to the string data.
- * @param length Number of characters (clamped to 7).
- * @return Tagged value containing the SSO string.
+ * @brief Box an error
+ * @param errorId the int id of this error (`Error.getId()`)
+ * @return Tagged value with TAG_ERROR
  */
-inline taggedValue boxSSO(const char* string, uint8_t length) {
-    if (length > 7) {
-#ifdef DEBUG
-        ::es::raiseble::warning(
-            ::es::ErrorCode::ContainerContainsOther,
-            "String is too long to be boxed like SSO str",
-            "ElySquare/lowcode/meta/exbox_core.h",
-            __LINE__
-        );
-#endif
-        length = 7;
-    }
-    if (!string) return TAG_SSOSTR;
-
-    taggedValue result = (static_cast<taggedValue>(length) << 3) | TAG_SSOSTR;
-
-    if constexpr (std::endian::native == std::endian::little) [[likely]] {
-        std::memcpy(reinterpret_cast<char*>(&result) + 1, string, length);
-    } else {
-        for (uint8_t i = 0; i < length; ++i) {
-            result |= (static_cast<taggedValue>(static_cast<uint8_t>(string[i])) << (8 + (i * 8)));
-        }
-    }
-
-    return result;
+inline taggedValue boxError(uint64_t errorId) {
+    return (static_cast<taggedValue>(errorId) << 3) | TAG_ERROR;
 }
 
 /**
- * @brief Extract a single character from an SSO-tagged value.
- * @param rawValue The tagged value.
- * @param index Character index (0–6).
- * @return The character at the given index.
+ * @brief Unbox the error ID from `taggedValue`
+ * @param value taggedValue
+ * @return error ID (uint64_t)
  */
-inline char unboxSSOChar(taggedValue rawValue, uint8_t index) {
-    return static_cast<char>((rawValue >> (8 + (index * 8))) & 0xFFULL);
-}
-
-/**
- * @brief Unbox an SSO string into a null-terminated buffer.
- * @param rawValue The tagged value.
- * @param outBuffer Destination buffer (must hold at least 8 bytes).
- */
-inline void unboxSSOString(taggedValue rawValue, char* outBuffer) {
-    uint8_t length = static_cast<uint8_t>((rawValue >> 3) & 0x1FULL);
-
-    if constexpr (std::endian::native == std::endian::little) [[likely]] {
-        std::memcpy(outBuffer, reinterpret_cast<const char*>(&rawValue) + 1, length);
-    } else {
-        for (uint8_t i = 0; i < length; ++i) {
-            outBuffer[i] = unboxSSOChar(rawValue, i);
-        }
-    }
-    outBuffer[length] = '\0';
+inline uint64_t unboxError(taggedValue value) {
+    return value >> 3;
 }
 
 /**
@@ -271,7 +291,7 @@ inline taggedValue boxForeign(void* rawCPointer) {
     if ((addr & TAG_MASK) != 0) {
         ::es::raiseble::warning(
             ::es::ErrorCode::DanglingPointerAccess,
-            "alignment of GC ptr isn't 8!",
+            "alignment of ptr isn't 8!",
             "ElySquare/lowcode/meta/exbox_core.h",
             __LINE__
         );
@@ -363,5 +383,38 @@ inline bool isUndefined(taggedValue rawValue) {
 inline bool isNull(taggedValue rawValue) {
     return rawValue == makeSentinel(SentinelState::null);
 }
+
+// --------------------------------------------------------------------------
+// NON-SENTINEL CHECKS
+// --------------------------------------------------------------------------
+
+inline TypeTag getTypeTag(taggedValue v) {
+    return getTypeTagByTag(extractTag(v));
+}
+
+inline bool isFixnum(taggedValue v) {
+    return getTypeTag(v) == TypeTag::fixNum;
+}
+
+inline bool isFloat(taggedValue v) {
+    return getTypeTag(v) == TypeTag::fltNum;
+}
+
+inline bool isBool(taggedValue v) {
+    return getTypeTag(v) == TypeTag::boolOrScalar;
+}
+
+inline bool isAtom(taggedValue v) {
+    return getTypeTag(v) == TypeTag::symbol;
+}
+
+inline bool isError(taggedValue v) {
+    return getTypeTag(v) == TypeTag::error;
+}
+
+inline bool isForeign(taggedValue v) {
+    return getTypeTag(v) == TypeTag::rawOrFFI;
+}
+
 
 } // namespace ESLowcode

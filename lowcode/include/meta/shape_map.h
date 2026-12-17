@@ -673,4 +673,87 @@ inline void setShapeEpoche(
     return;
 }
 
+/**
+ * @brief Creates a fully "baked" Shape by applying an array of properties at once.
+ *
+ * @details This bypasses the sequential transition DAG creation. Instead of 
+ *          triggering multiple shape transitions, it directly allocates and 
+ *          initializes a Shape with the provided property descriptors in a single step.
+ *          The new Shape is appended to the end of the MetaArena's doubly-linked shape list.
+ * 
+ * @param arena        The MetaArena to allocate the Shape and its arrays in.
+ * @param props        Pointer to the array of PropertyDescriptors to bake.
+ * @param propCount    Number of properties in the array.
+ * @param parentShape  Optional parent Shape in the transition DAG (can be nullptr for root-like formed shapes).
+ * @return             Pointer to the newly created and baked Shape, or nullptr if arena is invalid.
+ *
+ * @code
+ * PropertyDescriptor props[] = {
+ *     makePropertyInShape(atom("x"), 0, false, false, false, false),
+ *     makePropertyInShape(atom("y"), 1, false, false, false, false)
+ * };
+ * Shape* bakedShape = formShape(arena, props, 2, rootShape);
+ * @endcode
+ */
+inline Shape* formShape(
+    MetaArena* arena,
+    const PropertyDescriptor* props,
+    sizeT propCount,
+    Shape* parentShape = nullptr
+) {
+    if (!arena) [[unlikely]] return nullptr;
+
+    Shape* newShape = static_cast<Shape*>(arena->metalloc(sizeof(Shape)));
+    if (!newShape) [[unlikely]] return nullptr;
+
+    newShape->parentShape = parentShape;
+    newShape->arena = arena;
+    newShape->propertyCount = static_cast<uint16_t>(propCount);
+    newShape->transitionCount = 0;
+    newShape->transitionCapacity = 0;
+    newShape->transitionTable = nullptr;
+    
+    uint16_t flags = 0;
+    if (parentShape && (parentShape->shapeFlags & stuff::shapeFlags::HAS_ACCESSORS)) {
+        flags |= stuff::shapeFlags::HAS_ACCESSORS;
+    }
+    for (sizeT i = 0; i < propCount; ++i) {
+        if ((props[i].attributes & (stuff::accessFlags::IS_GETTER | stuff::accessFlags::IS_SETTER)) != 0) {
+            flags |= stuff::shapeFlags::HAS_ACCESSORS;
+            break;
+        }
+    }
+    newShape->shapeFlags = flags;
+
+    if (propCount > 0) {
+        sizeT propArrayBytes = propCount * sizeof(PropertyDescriptor);
+        newShape->propArray = static_cast<PropertyDescriptor*>(arena->metalloc(propArrayBytes));
+        if (!newShape->propArray) [[unlikely]] {
+            return nullptr; 
+        }
+
+        for (sizeT i = 0; i < propCount; ++i) {
+            newShape->propArray[i] = props[i];
+        }
+    } else {
+        newShape->propArray = nullptr;
+    }
+
+    {
+        newShape->nextShapeInArena = nullptr;
+        
+        Shape* tail = arena->getLastAllocatedShape();
+        
+        if (tail) {
+            tail->nextShapeInArena = newShape;
+            newShape->prevShapeInArena = tail;
+        } else {
+            newShape->prevShapeInArena = nullptr;
+        }
+        arena->setLastAllocatedShape(newShape);
+    }
+
+    return newShape;
+}
+
 }

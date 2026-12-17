@@ -23,44 +23,63 @@ namespace ESLowcode {
 // ---------------------------------------------------------------------------
 
 /**
- * @brief Field access with Profiled Inline Cache (PIC).
+ * @brief Field access with Profiled Inline Cache (PIC) for es::dict.
  *
  * Caches the shape pointer, shape epoch (version), and field offset.
  * On hit: direct offset-based access — O(1) with no lookup.
- * On miss: looks up the field, updates the cache.
+ * On miss: looks up the field via findPropertyOffset, updates the cache.
  *
  * Shape epoch invalidation ensures stale caches are detected when
  * a shape's layout changes (new property added).
  *
+ * @note The `fieldAtom` parameter MUST be an `atom` (not a `str`) for 
+ *       maximum performance, avoiding string-to-atom conversion on every access.
+ *
  * @code
- *   // Equivalent to: obj->data[obj->getOffsetOf("a")]
- *   Value& v = __ELY_DICT_GET_FIELD(myDict, "a", __ELY_CACHED_SYMBOL_A);
+ *   // Equivalent to: myDict["x"]
+ *   auto& v = __ELY_DICT_GET_FIELD(myDict, atom("x"));
  * @endcode
  *
- * @param obj Pointer to the object (must have @p shape and @p data members).
- * @param fieldName String name of the field.
- * @param fieldSymbolId Symbol ID (unused in the macro; reserved for future use).
- * @return Reference to the Value at the cached offset.
+ * @param obj       Pointer to the dict object (must have getShape() and data members).
+ * @param fieldAtom The atom of the field to access.
+ * @return          Reference to the value at the cached offset.
  */
-#define __ELY_DICT_GET_FIELD(obj, fieldName, fieldSymbolId) ([&]() -> Value& { \
+#define __ELY_DICT_GET_FIELD(obj, fieldAtom) ([&]() -> auto& { \
     static struct FieldPIC { \
         const ::ESLowcode::Shape* cachedShape = nullptr; \
         uint16_t expectedVersion = 0; \
-        uint32_t offset = 0; \
+        uint16_t offset = 0; \
     } pic; \
-    uint16_t currentVersion = ::ESLowcode::getShapeEpoche((obj)->shape); \
-    if ((obj)->shape == pic.cachedShape && currentVersion == pic.expectedVersion) { \
-        return (obj)->data[pic.offset]; \
+    \
+    auto* currentShape = (obj)->getShape(); \
+    uint16_t currentVersion = ::ESLowcode::getShapeEpoche(currentShape); \
+    \
+    if (currentShape == pic.cachedShape && currentVersion == pic.expectedVersion) { \
+        return (obj)->data[pic.offset - 1]; \
     } \
-    pic.cachedShape = (obj)->shape; \
+    \
+    /* Cache miss: update PIC and perform lookup */ \
+    pic.cachedShape = currentShape; \
     pic.expectedVersion = currentVersion; \
-    pic.offset = (obj)->getOffsetOf(fieldName); \
-    return (obj)->data[pic.offset]; \
+    pic.offset = ::ESLowcode::findPropertyOffset(currentShape, fieldAtom); \
+    \
+    if (pic.offset == ::ESLowcode::invalidIndex) [[unlikely]] { \
+        ::es::raiseble::panic( \
+            ::es::ErrorCode::RuntimeError, \
+            "Field not found in dict during PIC lookup", \
+            __FILE__, \
+            __LINE__ \
+        ); \
+    } \
+    \
+    return (obj)->data[pic.offset - 1]; \
 }())
 
 #ifndef __ELY_METHODPTR
 /**
  * @brief Opaque type for method function pointers.
+ * @note For strict standard compliance, consider defining this as a proper 
+ *       function pointer type, e.g., typedef Value* (*MethodFnPtr)(void*, ...);
  */
 typedef void* MethodFnPtr;
 #endif
@@ -73,27 +92,30 @@ typedef void* MethodFnPtr;
  * On miss: resolves the method via getMethodPointerOf(), updates the cache.
  *
  * @code
- *   // Equivalent to: obj->getMethodPointerOf("foo")(obj, a)
- *   __ELY_CALL_METHOD(myDict, "foo", a);
+ *   // Equivalent to: obj->getMethodPointerOf(atom("foo"))(obj, a)
+ *   __ELY_CALL_METHOD(myObj, atom("foo"), a);
  * @endcode
  *
- * @param obj Pointer to the object (must have @p shape and @p getMethodPointerOf).
- * @param methodName String name of the method.
- * @param ... Additional arguments forwarded to the method.
+ * @param obj        Pointer to the object (must have getShape() and getMethodPointerOf).
+ * @param methodAtom The atom of the method to call.
+ * @param ...        Additional arguments forwarded to the method.
  */
-#define __ELY_CALL_METHOD(obj, methodName, ...) ([&]() { \
+#define __ELY_CALL_METHOD(obj, methodAtom, ...) ([&]() { \
     static struct MethodPIC { \
         const ::ESLowcode::Shape* cachedShape = nullptr; \
         uint16_t expectedVersion = 0; \
         MethodFnPtr fnPtr = nullptr; \
     } pic; \
     \
-    uint16_t currentVersion = ::ESLowcode::getShapeEpoche((obj)->shape); \
-    if ((obj)->shape != pic.cachedShape || currentVersion != pic.expectedVersion) { \
-        pic.cachedShape = (obj)->shape; \
+    auto* currentShape = (obj)->getShape(); \
+    uint16_t currentVersion = ::ESLowcode::getShapeEpoche(currentShape); \
+    \
+    if (currentShape != pic.cachedShape || currentVersion != pic.expectedVersion) { \
+        pic.cachedShape = currentShape; \
         pic.expectedVersion = currentVersion; \
-        pic.fnPtr = (obj)->getMethodPointerOf(methodName); \
+        pic.fnPtr = (obj)->getMethodPointerOf(methodAtom); \
     } \
+    \
     return pic.fnPtr((obj), ##__VA_ARGS__); \
 }())
 

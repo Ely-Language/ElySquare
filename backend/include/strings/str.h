@@ -6,7 +6,7 @@
 #include <string>
 
 #include "any/any.h"
-#include "collections/iterated_dyn.h"
+#include "collections/array/array.h"
 #include "typing/typing.hpp"
 
 #include "meta/exbox_core.h"
@@ -104,6 +104,10 @@ private:
         changeVersion();
     }
 
+    str fromRaw(const char* data, sizeT n) const;
+
+    friend class any;
+
 public:
     // Constructors
 
@@ -185,6 +189,10 @@ public:
     bool operator!=(std::string &other) const;
 
     char operator[](sizeT index);
+
+    atom getAtom() {
+        return localAtom;
+    }
 
     /**
      * @brief Returns the string length in characters.
@@ -419,41 +427,261 @@ public:
     /**
      * @brief Split the string into a single part (no delimiter).
      *
-     * Returns an iterable view containing the whole string as one part.
-     * Zero-copy: parts reference the original buffer, no characters are copied.
+     * Returns an array containing the whole string as one part.
+     * Zero-copy: the part references the original buffer.
      *
-     * @return Iterator over one `str` equal to `*this`.
+     * @return Array containing one `str` equal to `*this`.
      *
      * @code str s = "Hello"; auto parts = s.split(); // ["Hello"] @endcode
      */
-    ::es::dynIter<char> split() const;
+    ::es::arr<str> split() const;
+
     /**
      * @brief Split the string by a delimiter character.
      *
      * Produces parts between occurrences of @p delim. Every part is preserved,
-     * including leading, trailing, and consecutive empty parts: `"a,,b"` yields
-     * `["a", "", "b"]`, and `"a,"` yields `["a", ""]`.
-     * An empty string yields one empty part.
+     * including leading, trailing, and consecutive empty parts.
      *
      * @param delim Delimiter character.
-     * @return Iterator over the resulting parts.
+     * @return Array of the resulting parts.
      *
      * @code str s = "a,b,c"; auto parts = s.split(','); // ["a", "b", "c"] @endcode
      */
-    ::es::dynIter<str> split(char delim) const;
+    ::es::arr<str> split(char delim) const;
+
     /**
      * @brief Split the string by a delimiter substring.
      *
      * Produces parts between non-overlapping occurrences of @p delim.
-     * Every part is preserved, including leading, trailing, and consecutive
-     * empty parts. An empty @p delim yields the whole string as a single part.
+     * An empty @p delim yields the whole string as a single part.
      *
-     * @param delim Delimiter substring (must be non-empty to actually split).
-     * @return Iterator over the resulting parts.
+     * @param delim Delimiter substring.
+     * @return Array of the resulting parts.
      *
      * @code str s = "a::b::c"; auto parts = s.split("::"); // ["a", "b", "c"] @endcode
      */
-    ::es::dynIter<str> split(str delim) const;
+    ::es::arr<str> split(str delim) const;
 
+    /**
+     * @brief Checks if the string is empty.
+     *
+     * @return `true` if `length() == 0`.
+     *
+     * @code str("").isEmpty();  // true
+     *       str("a").isEmpty(); // false @endcode
+     */
+    bool isEmpty() const;
+
+    /**
+     * @brief Safe access to a character by index.
+     *
+     * Unlike `operator[]`, it checks bounds and panics.
+     *
+     * @param index Zero-based index.
+     * @return The character at position @p index.
+     * @throws Panics on out-of-bounds access.
+     */
+    char charAt(sizeT index) const;
+
+    /**
+     * @brief Finds the last occurrence of substring @p sub.
+     *
+     * Search proceeds backwards from @p pos. If @p pos == `NPOS`, 
+     * it starts from the end of the string.
+     *
+     * @param sub The substring to search for.
+     * @param pos Maximum starting index (defaults to the end of the string).
+     * @return Index of the last occurrence or `NPOS`.
+     *
+     * @code str("abab").rfind("ab"); // 2 @endcode
+     */
+    sizeT rfind(const str &sub, sizeT pos = NPOS) const;
+
+    /**
+     * @brief Finds the last occurrence of character @p c.
+     *
+     * @param c The character to search for.
+     * @param pos Maximum starting index (defaults to the end of the string).
+     * @return Index of the last occurrence or `NPOS`.
+     */
+    sizeT rfind(char c, sizeT pos = NPOS) const;
+
+    /**
+     * @brief Checks if the string starts with @p prefix.
+     *
+     * @code str("Hello").startsWith("He"); // true @endcode
+     */
+    bool startsWith(const str &prefix) const;
+
+    /**
+     * @brief Checks if the string ends with @p suffix.
+     *
+     * @code str("Hello").endsWith("lo"); // true @endcode
+     */
+    bool endsWith(const str &suffix) const;
+
+    /**
+     * @brief Checks if the string contains substring @p sub.
+     *
+     * @code str("Hello").contains("ell"); // true @endcode
+     */
+    bool contains(const str &sub) const;
+
+    /**
+     * @brief Checks if the string contains character @p c.
+     */
+    bool contains(char c) const;
+
+    /**
+     * @brief Removes leading and trailing whitespace characters.
+     *
+     * Whitespace characters are determined via `isspace` 
+     * (space, tab, newline, etc.).
+     *
+     * @return A new trimmed string.
+     *
+     * @code str("  hi \n").trim(); // "hi" @endcode
+     */
+    str trim() const;
+
+    /**
+     * @brief Removes only leading whitespace characters.
+     */
+    str trimLeft() const;
+
+    /**
+     * @brief Removes only trailing whitespace characters.
+     */
+    str trimRight() const;
+
+    /**
+     * @brief Returns a string with reversed character order.
+     *
+     * @code str("abc").reverse(); // "cba" @endcode
+     */
+    str reverse() const;
+
+    /**
+     * @brief Repeats the string @p times times.
+     *
+     * @param times Number of repetitions (0 → `""`).
+     * @return Concatenation of `times` copies.
+     *
+     * @code str("ab").repeat(3); // "ababab" @endcode
+     */
+    str repeat(sizeT times) const;
+
+    /**
+     * @brief Concatenates the string with @p other.
+     *
+     * Single TLAB allocation, two `memcpy`s, null-termination.
+     *
+     * @param other The string to append.
+     * @return A new concatenated string.
+     */
+    str concat(const str &other) const;
+
+    str operator+(const str &other) const;
+    str operator+(const char* other) const;
+    str &operator+=(const str &other);
+    str &operator+=(const char* other);
+    str &operator+=(char c);
+
+    /**
+     * @brief String slice with support for negative indices (Python-style).
+     *
+     * Negative indices count from the end:
+     * `-1` is the last character, `-3` is the third from the end.
+     * Out-of-bounds indices are clamped to the string length.
+     *
+     * @param start Starting index (inclusive).
+     * @param end   Ending index (exclusive). Defaults to the end of the string.
+     * @return A new sliced string.
+     *
+     * @code str("Hello").slice(1, 4);  // "ell"
+     *       str("Hello").slice(-3);    // "llo"
+     *       str("Hello").slice(0, -1); // "Hell" @endcode
+     */
+    str slice(ptrdiff_t start, ptrdiff_t end = PTRDIFF_MAX) const;
+
+    /**
+     * @brief Lexicographical comparison.
+     *
+     * @return < 0 if `*this < other`, 0 if equal, > 0 if `*this > other`.
+     */
+    int compare(const str &other) const;
+
+    bool operator<(const str &other) const;
+    bool operator>(const str &other) const;
+    bool operator<=(const str &other) const;
+    bool operator>=(const str &other) const;
+
+    /**
+     * @brief Inserts @p toInsert at position @p pos.
+     *
+     * @param pos      Insertion point (clamped to `length()`).
+     * @param toInsert The string to insert.
+     * @return A new string.
+     *
+     * @code str("Hello").insert(2, "XX"); // "HeXXllo" @endcode
+     */
+    str insert(sizeT pos, const str &toInsert) const;
+
+    /**
+     * @brief Removes @p count characters starting from @p pos.
+     *
+     * @param pos   Starting index (clamped to `length()`).
+     * @param count Number of characters to remove (clamped to the end of the string).
+     * @return A new string.
+     *
+     * @code str("Hello").remove(1, 3); // "Ho" @endcode
+     */
+    str remove(sizeT pos, sizeT count) const;
+
+    /**
+     * @brief Pads the string on the left to a width of @p width.
+     *
+     * If the length is already ≥ @p width, returns `*this`.
+     *
+     * @param width   Target width.
+     * @param padChar Padding character (default `' '`).
+     *
+     * @code str("42").padLeft(5, '0'); // "00042" @endcode
+     */
+    str padLeft(sizeT width, char padChar = ' ') const;
+
+    /**
+     * @brief Pads the string on the right to a width of @p width.
+     *
+     * @code str("42").padRight(5, '.'); // "42..." @endcode
+     */
+    str padRight(sizeT width, char padChar = ' ') const;
+
+    /**
+     * @brief Converts to `std::string`.
+     */
+    std::string toStdString() const;
+
+    /**
+     * @brief Parses the string as an `int` (via `atoi`).
+     *
+     * @return The parsed number or `0` on error.
+     */
+    int toInt() const;
+
+    /**
+     * @brief Parses the string as a `double` (via `atof`).
+     *
+     * @return The parsed number or `0.0` on error.
+     */
+    double toDouble() const;
+
+    /**
+     * @brief Interprets the string as a boolean value.
+     *
+     * Empty string, `"0"`, `"false"`, `"no"`, `"off"` (case-insensitive) 
+     * → `false`; everything else → `true`.
+     */
+    bool toBool() const;
 
 };

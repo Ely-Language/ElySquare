@@ -10,10 +10,6 @@ stuff::tempStr str::makeBoxed(char* s) const {
         atom local = ::ESLowcode::charToAtom(s);
         auto tagged = ::ESLowcode::boxAtom(local);
         return stuff::tempStr(tagged, local, length);
-    } else if (length < 8) {
-        atom local = ::es::getThread()->getALAR()->staridize(s, length);
-        auto tagged = ::ESLowcode::boxSSO(s, length);
-        return stuff::tempStr(tagged, local, length);
     } else {
         atom local = ::es::getThread()->getALAR()->staridize(s, length);
         auto tagged = ::ESLowcode::boxAtom(local);
@@ -51,15 +47,9 @@ str::str(string s) {
 str::str(::ESLowcode::taggedValue v) {
     auto type = ::ESLowcode::extractTag(v);
     switch (type) {
-        case ::ESLowcode::TypeTag::ssoStr:
-            char buffer[8] = {};
-            ::ESLowcode::unboxSSOString(v, buffer);
-            auto trs = this->makeBoxed(buffer);
-            this->unpack(trs);
-            break;
         case ::ESLowcode::TypeTag::symbol:
             atom a = ::ESLowcode::unboxAtom(v);
-            char bufferOfStrRepr[8] = {};
+            char buffer[8] = {};
             ::ESLowcode::atomToBufferChar(a, buffer, 8);
             auto tra = stuff::tempStr(v, a, strlen(buffer));
             this->unpack(tra);
@@ -89,15 +79,9 @@ str &str::operator=(any other) {
     ::ESLowcode::taggedValue v = other.getRaw();
     auto type = ::ESLowcode::extractTag(v);
     switch (type) {
-        case ::ESLowcode::TypeTag::ssoStr:
-            char buffer[8] = {};
-            ::ESLowcode::unboxSSOString(v, buffer);
-            auto trs = this->makeBoxed(buffer);
-            this->unpack(trs);
-            break;
         case ::ESLowcode::TypeTag::symbol:
             atom a = ::ESLowcode::unboxAtom(v);
-            char bufferOfStrRepr[8] = {};
+            char buffer[8] = {};
             ::ESLowcode::atomToBufferChar(a, buffer, 8);
             auto tra = stuff::tempStr(v, a, strlen(buffer));
             this->unpack(tra);
@@ -461,83 +445,437 @@ sizeT str::countSplits(const str &delim) const {
     return cnt + 1;
 }
 
-::es::dynIter<char> str::split() const {
-    const sizeT len = length();
-    void* arrPtr = ::es::getThread()->getTLAB()->alloc(sizeof(char) * len);
-    char* arr = new (arrPtr) char[len];
-    const char* raw = cStr();
-
-    for (sizeT i; i < len; i++) {
-        arr[i] = raw[i];
-    }
-
-    ::es::dynIter<char> iter(len, *arr);
-
-    ::es::getThread()->getTLAB()->destroy(arr);
-    return iter;
+::es::arr<str> str::split() const {
+    ::es::arr<str> result;
+    result.emplace(cStr(), length());
+    return result;
 }
-::es::dynIter<str> str::split(char delim) const {
-    const sizeT len = length();
-    const sizeT countOfSplits = countSplits(delim);
 
-    void* arrPtr = ::es::getThread()->getTLAB()->alloc(sizeof(str) * countOfSplits);
-    str* arr = new (arrPtr) str[countOfSplits]();
-
+::es::arr<str> str::split(char delim) const {
+    ::es::arr<str> result;
     const char* base = cStr();
+    const char* end = base + length();
     const char* p = base;
-    const char* end = base + len;
-    sizeT start = 0, k = 0;
 
-    while (p < end) {
+    while (true) {
         const char* hit = static_cast<const char*>(
-            memchr(p, delim, static_cast<sizeT>(end - p))
+            memchr(p, delim, static_cast<size_t>(end - p))
         );
 
-        if (!hit) break;
+        if (!hit) {
+            result.emplace(p, static_cast<sizeT>(end - p));
+            break;
+        }
 
-        const sizeT i = static_cast<sizeT>(hit - base);
-        arr[k++] = { base + start, i - start };
-        start = i + 1;
+        result.emplace(p, static_cast<sizeT>(hit - p));
+        
         p = hit + 1;
     }
-    arr[k++] = { base + start, len - start };
 
-    ::es::dynIter iter(len, *arr);
-
-    ::es::getThread()->getTLAB()->free(arr);
-
-    return iter;
+    return result;
 }
-::es::dynIter<str> str::split(str delim) const {
-    const char* cDelim = delim.cStr();
-    const sizeT len = length();
-    const sizeT countOfSplits = countSplits(delim);
 
-    void* arrPtr = ::es::getThread()->getTLAB()->alloc(sizeof(str) * countOfSplits);
-    str* arr = new (arrPtr) str[countOfSplits]();
+::es::arr<str> str::split(str delim) const {
+    ::es::arr<str> result;
+    
+    if (delim.length() == 0) {
+        result.emplace(cStr(), length());
+        return result;
+    }
 
     const char* base = cStr();
+    const char* end = base + length();
     const char* p = base;
-    const char* end = base + len;
-    sizeT start = 0, k = 0;
+    
+    const char* dStr = delim.cStr();
+    sizeT dLen = delim.length();
 
     while (p < end) {
-        const char* hit = static_cast<const char*>(
-            memchr(p, *cDelim, static_cast<sizeT>(end - p))
-        );
+        const char* hit = nullptr;
+        const char* search_end = end - dLen + 1;
 
-        if (!hit) break;
+        for (const char* curr = p; curr <= search_end; ++curr) {
+            if (curr[0] == dStr[0] && memcmp(curr, dStr, dLen) == 0) {
+                hit = curr;
+                break;
+            }
+        }
 
-        const sizeT i = static_cast<sizeT>(hit - base);
-        arr[k++] = { base + start, i - start };
-        start = i + 1;
-        p = hit + 1;
+        if (!hit) {
+            result.emplace(p, static_cast<sizeT>(end - p));
+            break;
+        }
+
+        result.emplace(p, static_cast<sizeT>(hit - p));
+        
+        p = hit + dLen;
     }
-    arr[k++] = { base + start, len - start };
 
-    ::es::dynIter iter(len, *arr);
+    return result;
+}
 
-    ::es::getThread()->getTLAB()->free(arr);
+// ---- private helpers ----
 
-    return iter;
+str str::fromRaw(const char* data, sizeT n) const {
+    if (n == 0) return str();
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
+    memcpy(buf, data, n);
+    buf[n] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+
+    return str(temp);
+}
+
+// ---- isEmpty / charAt ----
+
+bool str::isEmpty() const {
+    return length() == 0;
+}
+
+char str::charAt(sizeT index) const {
+    if (index >= length()) {
+        ::es::raiseble::panic(
+            ::es::ErrorCode::RuntimeError,
+            "String index is out of bounds",
+            __FILE__,
+            __LINE__ - 6
+        );
+    }
+    return cStr()[index];
+}
+
+// ---- rfind ----
+
+sizeT str::rfind(const str &sub, sizeT pos) const {
+    const sizeT thisLen = length();
+    const sizeT subLen  = sub.length();
+
+    if (subLen == 0) return (pos < thisLen) ? pos : thisLen;
+    if (subLen > thisLen) return NPOS;
+
+    if (pos == NPOS || pos > thisLen - subLen) {
+        pos = thisLen - subLen;
+    }
+
+    const char* base   = cStr();
+    const char* needle = sub.cStr();
+
+    sizeT i = pos;
+    while (true) {
+        if (memcmp(base + i, needle, subLen) == 0) return i;
+        if (i == 0) return NPOS;
+        --i;
+    }
+}
+
+sizeT str::rfind(char c, sizeT pos) const {
+    const sizeT thisLen = length();
+    if (thisLen == 0) return NPOS;
+
+    if (pos == NPOS || pos >= thisLen) pos = thisLen - 1;
+
+    const char* base = cStr();
+    sizeT i = pos;
+    while (true) {
+        if (base[i] == c) return i;
+        if (i == 0) return NPOS;
+        --i;
+    }
+}
+
+// ---- startsWith / endsWith / contains ----
+
+bool str::startsWith(const str &prefix) const {
+    const sizeT pLen = prefix.length();
+    if (pLen > length()) return false;
+    return memcmp(cStr(), prefix.cStr(), pLen) == 0;
+}
+
+bool str::endsWith(const str &suffix) const {
+    const sizeT sLen    = suffix.length();
+    const sizeT thisLen = length();
+    if (sLen > thisLen) return false;
+    return memcmp(cStr() + (thisLen - sLen), suffix.cStr(), sLen) == 0;
+}
+
+bool str::contains(const str &sub) const {
+    return find(sub) != NPOS;
+}
+
+bool str::contains(char c) const {
+    return find(c) != NPOS;
+}
+
+// ---- trim / trimLeft / trimRight ----
+
+str str::trim() const {
+    const char* base = cStr();
+    const sizeT len  = length();
+
+    sizeT start = 0;
+    sizeT end   = len;
+
+    while (start < end && isspace(static_cast<unsigned char>(base[start]))) start++;
+    while (end > start && isspace(static_cast<unsigned char>(base[end - 1]))) end--;
+
+    if (start == 0 && end == len) return *this;
+
+    return fromRaw(base + start, end - start);
+}
+
+str str::trimLeft() const {
+    const char* base = cStr();
+    const sizeT len  = length();
+
+    sizeT start = 0;
+    while (start < len && isspace(static_cast<unsigned char>(base[start]))) start++;
+
+    if (start == 0) return *this;
+    return fromRaw(base + start, len - start);
+}
+
+str str::trimRight() const {
+    const char* base = cStr();
+    const sizeT len  = length();
+
+    sizeT end = len;
+    while (end > 0 && isspace(static_cast<unsigned char>(base[end - 1]))) end--;
+
+    if (end == len) return *this;
+    return fromRaw(base, end);
+}
+
+// ---- reverse / repeat ----
+
+str str::reverse() const {
+    const sizeT n = length();
+    if (n <= 1) return *this;
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
+    const char* src = cStr();
+    for (sizeT i = 0; i < n; i++) {
+        buf[i] = src[n - 1 - i];
+    }
+    buf[n] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return str(temp);
+}
+
+str str::repeat(sizeT times) const {
+    if (times == 0) return str();
+
+    const sizeT srcLen = length();
+    const sizeT n      = srcLen * times;
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
+    const char* src = cStr();
+    for (sizeT i = 0; i < times; i++) {
+        memcpy(buf + i * srcLen, src, srcLen);
+    }
+    buf[n] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return str(temp);
+}
+
+// ---- concat / operator+ / operator+= ----
+
+str str::concat(const str &other) const {
+    const sizeT a = length();
+    const sizeT b = other.length();
+    const sizeT n = a + b;
+
+    if (n == 0) return str();
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
+    memcpy(buf, cStr(), a);
+    memcpy(buf + a, other.cStr(), b);
+    buf[n] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return str(temp);
+}
+
+str str::operator+(const str &other) const {
+    return concat(other);
+}
+
+str str::operator+(const char* other) const {
+    return concat(str(other));
+}
+
+str &str::operator+=(const str &other) {
+    *this = concat(other);
+    return *this;
+}
+
+str &str::operator+=(const char* other) {
+    *this = concat(str(other));
+    return *this;
+}
+
+str &str::operator+=(char c) {
+    char buf[2] = { c, '\0' };
+    *this = concat(str(buf));
+    return *this;
+}
+
+// ---- slice ----
+
+str str::slice(ptrdiff_t start, ptrdiff_t end) const {
+    const ptrdiff_t len = static_cast<ptrdiff_t>(length());
+
+    if (start < 0) start += len;
+    if (end   < 0) end   += len;
+
+    if (start < 0)   start = 0;
+    if (start > len) start = len;
+    if (end   < 0)   end   = 0;
+    if (end   > len) end   = len;
+    if (end   < start) end = start;
+
+    return fromRaw(cStr() + start, static_cast<sizeT>(end - start));
+}
+
+// ---- compare ----
+
+int str::compare(const str &other) const {
+    const sizeT a = length();
+    const sizeT b = other.length();
+    const sizeT m = (a < b) ? a : b;
+
+    int cmp = memcmp(cStr(), other.cStr(), m);
+    if (cmp != 0) return cmp;
+    if (a < b) return -1;
+    if (a > b) return  1;
+    return 0;
+}
+
+bool str::operator<(const str &other)  const { return compare(other) <  0; }
+bool str::operator>(const str &other)  const { return compare(other) >  0; }
+bool str::operator<=(const str &other) const { return compare(other) <= 0; }
+bool str::operator>=(const str &other) const { return compare(other) >= 0; }
+
+// ---- insert / remove ----
+
+str str::insert(sizeT pos, const str &toInsert) const {
+    const sizeT thisLen = length();
+    if (pos > thisLen) pos = thisLen;
+
+    const sizeT insLen = toInsert.length();
+    const sizeT newLen = thisLen + insLen;
+
+    if (insLen == 0) return *this;
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(newLen + 1));
+    memcpy(buf, cStr(), pos);
+    memcpy(buf + pos, toInsert.cStr(), insLen);
+    memcpy(buf + pos + insLen, cStr() + pos, thisLen - pos);
+    buf[newLen] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return str(temp);
+}
+
+str str::remove(sizeT pos, sizeT count) const {
+    const sizeT thisLen = length();
+    if (pos > thisLen) pos = thisLen;
+    if (count > thisLen - pos) count = thisLen - pos;
+
+    if (count == 0) return *this;
+
+    const sizeT newLen = thisLen - count;
+    if (newLen == 0) return str();
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(newLen + 1));
+    memcpy(buf, cStr(), pos);
+    memcpy(buf + pos, cStr() + pos + count, thisLen - pos - count);
+    buf[newLen] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return str(temp);
+}
+
+// ---- padLeft / padRight ----
+
+str str::padLeft(sizeT width, char padChar) const {
+    const sizeT thisLen = length();
+    if (thisLen >= width) return *this;
+
+    const sizeT padLen = width - thisLen;
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(width + 1));
+    memset(buf, padChar, padLen);
+    memcpy(buf + padLen, cStr(), thisLen);
+    buf[width] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return str(temp);
+}
+
+str str::padRight(sizeT width, char padChar) const {
+    const sizeT thisLen = length();
+    if (thisLen >= width) return *this;
+
+    const sizeT padLen = width - thisLen;
+
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(width + 1));
+    memcpy(buf, cStr(), thisLen);
+    memset(buf + thisLen, padChar, padLen);
+    buf[width] = '\0';
+
+    stuff::tempStr temp = this->makeBoxed(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return str(temp);
+}
+
+// ---- toStdString / toInt / toDouble / toBool ----
+
+std::string str::toStdString() const {
+    return std::string(cStr(), length());
+}
+
+int str::toInt() const {
+    const sizeT n = length();
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
+    memcpy(buf, cStr(), n);
+    buf[n] = '\0';
+    int result = atoi(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return result;
+}
+
+double str::toDouble() const {
+    const sizeT n = length();
+    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
+    memcpy(buf, cStr(), n);
+    buf[n] = '\0';
+    double result = atof(buf);
+    ::es::getThread()->getTLAB()->free(buf);
+    return result;
+}
+
+bool str::toBool() const {
+    if (length() == 0) return false;
+
+    str low = this->lower();
+    const char* s = low.cStr();
+    const sizeT n = low.length();
+
+    if (n == 1 && s[0] == '0')                    return false;
+    if (n == 5 && memcmp(s, "false", 5) == 0)    return false;
+    if (n == 2 && memcmp(s, "no", 2) == 0)       return false;
+    if (n == 3 && memcmp(s, "off", 3) == 0)      return false;
+
+    return true;
 }

@@ -103,4 +103,10 @@ public:
     sizeT regionCount() const noexcept;
 };
 
+/**
+ * @brief Process-wide StackPool instance.
+ * @note Constructor is trivial; call init()/shutdown() from emstc.
+ */
+StackPool& getStackPool();
+
 }

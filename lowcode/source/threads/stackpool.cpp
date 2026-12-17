@@ -203,4 +203,9 @@ size_t StackPool::regionCount() const noexcept {
     return _regionsCount;
 }
 
+StackPool& getStackPool() {
+    static StackPool pool;
+    return pool;
+}
+
 }

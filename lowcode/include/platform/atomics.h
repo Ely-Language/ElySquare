@@ -125,6 +125,15 @@ inline uint64_t atomicLoad(volatile uint64_t* src) {
 #endif
 }
 
+inline void atomicStore(volatile uint64_t* dst, uint64_t value) {
+#if defined(ESL_COMPILER_MSVC)
+    _ReadWriteBarrier();
+    *dst = value;
+#elif defined(ESL_COMPILER_GCC_CLANG)
+    __atomic_store_n(dst, value, __ATOMIC_RELEASE);
+#endif
+}
+
 // CPU pause 
 inline void cpuPause() {
 #if defined(ESL_COMPILER_MSVC) && (defined(_M_X64) || defined(_M_IX86))

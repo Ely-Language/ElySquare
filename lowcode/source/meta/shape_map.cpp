@@ -378,6 +378,7 @@ sizeT sweepOrphanedShapes(MetaArena* metaArena) {
         current = prev;
     }
 
+
     return killed;
 }
 

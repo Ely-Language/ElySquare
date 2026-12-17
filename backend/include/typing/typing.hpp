@@ -4,6 +4,9 @@
 #include <cstdint>
 
 #include "strings/str.h"
+#include "any/any.h"
+#include "collections/array/array.h"
+#include "collections/dictionary/dictionary.h"
 
 /**
  * @brief Type aliases for the ElySquare runtime.
@@ -14,6 +17,8 @@
  * - String types: str, atom
  * - Sentinel types: sentinel, null, undefined
  */
+
+typedef class alignas(8) any;
 
 // INT ========================================================================
 
@@ -78,4 +83,3 @@ enum SentinelState : uint8_t {
 
 /// Sentinel value for invalid indices.
 #define invalidIndex UINT16_MAX
-

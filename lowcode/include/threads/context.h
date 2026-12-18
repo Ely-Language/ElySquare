@@ -14,6 +14,8 @@
 #include "threads/special/context_switch.h"
 #include "threads/workers/runqueue.h"
 
+#include "errors/errors.h"
+
 namespace es {
 
 class Mailbox;
@@ -91,6 +93,8 @@ private:
     ThreadContext* runqueueNext = nullptr;
     friend class ::emstc::RunQueue;
 
+    ::error lastError;
+
 public:
     /**
      * @brief Construct a new ThreadContext.
@@ -164,6 +168,13 @@ public:
     void setEntry(ThreadFn fn);
     void* getUserData() const;
     void setUserData(void* data);
+
+    error getLastError() const {
+        return lastError;
+    }
+    void setLastError(error e) {
+        lastError = e;
+    }
 
 };
 

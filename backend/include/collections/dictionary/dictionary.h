@@ -273,11 +273,23 @@ public:
         }
     }
 
-
+    /**
+     * @brief checks if `dict` has property with the key of `name`
+     * 
+     * @param name name of the parameter you want to check
+     * 
+     * @return bool value: true if there is field with same key, or false
+     */
     bool has(str name) {
         return ::ESLowcode::hasProperty(name.getAtom())
     }
-
+    /**
+     * @brief checks if `dict` has property with the key of `name`
+     * 
+     * @param name name of the parameter you want to check
+     * 
+     * @return bool value: true if there is field with same key, or false
+     */
     bool has(atom name) {
         return ::ESLowcode::hasProperty(name)
     }

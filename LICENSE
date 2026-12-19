@@ -20,6 +20,27 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+Ely Exception
+
+As a special exception, the copyright holders of ElySquare give you
+permission to link or otherwise combine the ElySquare runtime library
+(the "Runtime") with independent modules to produce an executable, and
+to copy and distribute the resulting executable, without including the
+copyright notice and permission notice of the Runtime in the executable
+or its accompanying documentation, provided that:
+
+1. the Runtime is used only by linking and is not redistributed by you
+   as source code or as a standalone library (for example, it is not
+   vendored into your source repository); and
+
+2. you comply with the license terms and notice requirements of all
+   third-party components included in the Runtime, including
+   Boost.Context, which are not covered by this exception.
+
+If you modify the Runtime, you may extend this exception to your version
+of the Runtime, but you are not obligated to do so. If you do not wish
+to do so, delete this exception statement from your version.
+
 ------------------------------------------------------------------------
 
 Third-party components:

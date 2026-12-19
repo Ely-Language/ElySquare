@@ -1,172 +1,158 @@
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
+#include "errors/errors.h"
+#include "collections/array/array.h"
 #include "strings/str.h"
 
-using namespace std;
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <iomanip>
+#include <istream>
+#include <limits>
+#include <ostream>
+#include <sstream>
+#include <string>
 
-// STUFF
+#include "meta/starid.h"
+#include "threads/context.h"
 
-stuff::tempStr str::makeBoxed(char* s) const {
-    const size_t length = strlen(s);
-    if (length < 4) {
-        atom local = ::ESLowcode::charToAtom(s);
-        auto tagged = ::ESLowcode::boxAtom(local);
-        return stuff::tempStr(tagged, local, length);
-    } else {
-        atom local = ::es::getThread()->getALAR()->staridize(s, length);
-        auto tagged = ::ESLowcode::boxAtom(local);
-        return stuff::tempStr(tagged, local, length);
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+stuff::tempStr str::makeBoxed(const char* s, sizeT len) const {
+    if (len == 0) {
+        // The empty string is interned like any other value; this keeps
+        // length()/cStr() consistent and avoids special-casing empty atoms.
+        static const char empty = '\0';
+        atom a = ::es::getThread()->getALAR()->staridize(
+            const_cast<char*>(&empty), 0
+        );
+        return stuff::tempStr(a, 0);
     }
+    if (!s) return stuff::tempStr(brokenAtom, 0);
+    atom a = ::es::getThread()->getALAR()->staridize(
+        const_cast<char*>(s), len
+    );
+    return stuff::tempStr(a, len);
 }
 
-// CONSTRUCTORS
+// ---------------------------------------------------------------------------
+// Constructors / assignment
+// ---------------------------------------------------------------------------
 
 str::str() {
-    stuff::tempStr t = this->makeBoxed("");
-    this->unpack(t);
+    stuff::tempStr t = makeBoxed(nullptr, 0);
+    localAtom = t.localAtom;
 }
 str::str(const char* s) {
-    size_t len = strlen(s);
-    char unconst[len];
-    memcpy(unconst, s, len);
-    stuff::tempStr t = this->makeBoxed(unconst);
-    unpack(t);
+    if (!s) {
+        stuff::tempStr t = makeBoxed(nullptr, 0);
+        localAtom = t.localAtom;
+        return;
+    }
+    stuff::tempStr t = makeBoxed(s, std::strlen(s));
+    localAtom = t.localAtom;
 }
 str::str(const char* s, sizeT len) {
-    char unconst[len];
-    memcpy(unconst, s, len);
-    stuff::tempStr t = this->makeBoxed(unconst);
-    unpack(t);
+    if (!s && len != 0) {
+        len = 0;
+    }
+    stuff::tempStr t = makeBoxed(s, len);
+    localAtom = t.localAtom;
 }
 str::str(char* s) {
-    stuff::tempStr t = this->makeBoxed(s);
-    this->unpack(t);
+    stuff::tempStr t = makeBoxed(s, s ? std::strlen(s) : 0);
+    localAtom = t.localAtom;
 }
-str::str(string s) {
-    stuff::tempStr t = this->makeBoxed(s.data());
-    this->unpack(t);
+str::str(std::string s) {
+    stuff::tempStr t = makeBoxed(s.data(), s.size());
+    localAtom = t.localAtom;
 }
 str::str(::ESLowcode::taggedValue v) {
-    auto type = ::ESLowcode::extractTag(v);
-    switch (type) {
-        case ::ESLowcode::TypeTag::symbol:
-            atom a = ::ESLowcode::unboxAtom(v);
-            char buffer[8] = {};
-            ::ESLowcode::atomToBufferChar(a, buffer, 8);
-            auto tra = stuff::tempStr(v, a, strlen(buffer));
-            this->unpack(tra);
-            break;
-        default:
-            stuff::tempStr t = this->makeBoxed("");
-            this->unpack(t);
-            break;
+    if (::ESLowcode::extractTag(v) == ::ESLowcode::TypeTag::symbol) {
+        localAtom = ::ESLowcode::unboxAtom(v);
+    } else {
+        stuff::tempStr t = makeBoxed(nullptr, 0);
+        localAtom = t.localAtom;
     }
 }
-str::str(any val) {
-    str(val.getRaw());
+str::str(any val) : localAtom(0) {
+    const ::ESLowcode::taggedValue v = val.getRaw();
+    if (::ESLowcode::extractTag(v) == ::ESLowcode::TypeTag::symbol) {
+        localAtom = ::ESLowcode::unboxAtom(v);
+    } else {
+        stuff::tempStr t = makeBoxed(nullptr, 0);
+        localAtom = t.localAtom;
+    }
 }
 
-// OPERATORS
-// =
 str &str::operator=(str other) {
-    const char* s = other.cStr();
-    size_t len = strlen(s);
-    char unconst[len];
-    memcpy(unconst, s, len);
-    stuff::tempStr t = this->makeBoxed(unconst);
-    unpack(t);
+    this->localAtom = other.localAtom;
     return *this;
 }
 str &str::operator=(any other) {
-    ::ESLowcode::taggedValue v = other.getRaw();
-    auto type = ::ESLowcode::extractTag(v);
-    switch (type) {
-        case ::ESLowcode::TypeTag::symbol:
-            atom a = ::ESLowcode::unboxAtom(v);
-            char buffer[8] = {};
-            ::ESLowcode::atomToBufferChar(a, buffer, 8);
-            auto tra = stuff::tempStr(v, a, strlen(buffer));
-            this->unpack(tra);
-            break;
-        default:
-            stuff::tempStr t = this->makeBoxed("");
-            this->unpack(t);
-            break;
+    const ::ESLowcode::taggedValue v = other.getRaw();
+    if (::ESLowcode::extractTag(v) == ::ESLowcode::TypeTag::symbol) {
+        this->localAtom = ::ESLowcode::unboxAtom(v);
+    } else {
+        stuff::tempStr t = makeBoxed(nullptr, 0);
+        this->localAtom = t.localAtom;
     }
     return *this;
 }
 str &str::operator=(const char* s) {
-    size_t len = strlen(s);
-    char unconst[len];
-    memcpy(unconst, s, len);
-    stuff::tempStr t = this->makeBoxed(unconst);
-    unpack(t);
+    stuff::tempStr t = makeBoxed(s, s ? std::strlen(s) : 0);
+    this->localAtom = t.localAtom;
     return *this;
 }
 str &str::operator=(char* s) {
-    size_t len = strlen(s);
-    char unconst[len];
-    memcpy(unconst, s, len);
-    stuff::tempStr t = this->makeBoxed(unconst);
-    unpack(t);
-    return *this;
+    return (*this = static_cast<const char*>(s));
 }
 
-// ==
+// ---------------------------------------------------------------------------
+// Equality
+// ---------------------------------------------------------------------------
+
 bool str::operator==(const str &other) const {
-    return (other.localAtom == other.localAtom);
+    return this->localAtom == other.localAtom;
 }
 bool str::operator==(char* other) const {
-    sizeT otherLen = strlen(other);
-    return (
-        (otherLen == this->length()) &&
-        (memcmp(other, this->cStr(), otherLen))
-    );
+    return (*this == static_cast<const char*>(other));
 }
 bool str::operator==(const char* other) const {
-    sizeT otherLen = strlen(other);
-    return (
-        (otherLen == this->length()) &&
-        (memcmp(other, this->cStr(), otherLen) == otherLen)
-    );
+    if (!other) return this->length() == 0;
+    const sizeT otherLen = std::strlen(other);
+    if (otherLen != this->length()) return false;
+    return otherLen == 0 || std::memcmp(other, this->cStr(), otherLen) == 0;
 }
-bool str::operator==(string &other) const {
-    sizeT otherLen = other.length();
-    return (
-        (otherLen == this->length()) &&
-        (memcmp(other.data(), this->cStr(), otherLen) == otherLen)
-    );
+bool str::operator==(const std::string &other) const {
+    if (other.size() != this->length()) return false;
+    return other.empty() || std::memcmp(other.data(), this->cStr(), other.size()) == 0;
 }
 
-// !=
-bool str::operator!=(str &other) const {
-    return !(*this == other);
-}
+bool str::operator!=(const str &other) const   { return !(*this == other); }
+bool str::operator!=(char* other) const        { return !(*this == other); }
+bool str::operator!=(const char* other) const  { return !(*this == other); }
+bool str::operator!=(const std::string &other) const { return !(*this == other); }
 
-bool str::operator!=(char* other) const {
-    return !(*this == other);
-}
+// ---------------------------------------------------------------------------
+// Access
+// ---------------------------------------------------------------------------
 
-bool str::operator!=(const char* other) const {
-    return !(*this == other);
-}
-
-bool str::operator!=(string &other) const {
-    return !(*this == other);
-}
-
-// strObj[i]
 char str::operator[](sizeT index) {
     if (index >= length()) {
         ::es::raiseble::panic(
             ::es::ErrorCode::RuntimeError,
             "String index is out of bounds",
-            __FILE__,
-            __LINE__ - 6
+            __FILE__, __LINE__
         );
     }
     return cStr()[index];
 }
-
-// FUNCTIONS
 
 sizeT str::length() {
     return ::es::getThread()->getALAR()->lenOf(this->localAtom);
@@ -182,142 +168,146 @@ const char* str::cStr() const {
     return ::es::getThread()->getALAR()->getRaw(this->localAtom);
 }
 
-str str::substr(sizeT position, sizeT charCount = 1) {
-    sizeT slen = length();
-    if (position > slen || position + charCount - 1 > slen) {
+str str::fromRaw(const char* data, sizeT n) const {
+    if (n == 0) return str();
+    stuff::tempStr temp = makeBoxed(data, n);
+    return str(temp);
+}
+
+// ---------------------------------------------------------------------------
+// Slicing / case
+// ---------------------------------------------------------------------------
+
+str str::substr(sizeT position, sizeT charCount) {
+    const sizeT slen = length();
+    if (position > slen) {
         ::es::raiseble::panic(
             ::es::ErrorCode::RuntimeError,
             "String index is out of bounds",
-            __FILE__,
-            __LINE__ - 6
+            __FILE__, __LINE__
         );
     }
-    const char* cStr = this->cStr();
-    const char* newStrBuffer = cStr + position;
-    
-    return str(newStrBuffer);        
+    if (charCount > slen - position) charCount = slen - position;
+    return fromRaw(cStr() + position, charCount);
 }
 
 str str::upper() {
-    sizeT slen = length();
-    const char* cStr = this->cStr();
-    char newStrBuffer[slen];
-
-    for (sizeT i=0; i < slen; i++) {
-        newStrBuffer[i] = toupper(cStr[i]);
-    }
-
-    return str(newStrBuffer);
+    return static_cast<const str&>(*this).upper();
 }
 str str::upper() const {
-    sizeT slen = length();
-    const char* cStr = this->cStr();
-    char newStrBuffer[slen];
-
-    for (sizeT i=0; i < slen; i++) {
-        newStrBuffer[i] = toupper(cStr[i]);
+    const sizeT slen = length();
+    if (slen == 0) return *this;
+    const char* src = cStr();
+    std::string out(slen, '\0');
+    for (sizeT i = 0; i < slen; ++i) {
+        out[i] = static_cast<char>(
+            std::toupper(static_cast<unsigned char>(src[i]))
+        );
     }
-
-    return str(newStrBuffer);
+    return fromRaw(out.data(), out.size());
 }
 
 str str::lower() {
-    sizeT slen = length();
-    const char* cStr = this->cStr();
-    char newStrBuffer[slen];
-
-    for (sizeT i=0; i < slen; i++) {
-        newStrBuffer[i] = tolower(cStr[i]);
-    }
-
-    return str(newStrBuffer);
+    return static_cast<const str&>(*this).lower();
 }
 str str::lower() const {
-    sizeT slen = length();
-    const char* cStr = this->cStr();
-    char newStrBuffer[slen];
-
-    for (sizeT i=0; i < slen; i++) {
-        newStrBuffer[i] = tolower(cStr[i]);
+    const sizeT slen = length();
+    if (slen == 0) return *this;
+    const char* src = cStr();
+    std::string out(slen, '\0');
+    for (sizeT i = 0; i < slen; ++i) {
+        out[i] = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(src[i]))
+        );
     }
-
-    return str(newStrBuffer);
+    return fromRaw(out.data(), out.size());
 }
 
-sizeT str::find(const str &sub, sizeT pos = 0) const {
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+sizeT str::find(const str &sub, sizeT pos) const {
     const sizeT subLen = sub.length();
-    if (subLen == 1) {
-        return this->find(sub.cStr()[0], pos); 
-    }
     const sizeT thisLen = this->length();
-    
-    if (pos > thisLen || subLen > thisLen - pos) return NPOS;
+    if (pos > thisLen) return NPOS;
     if (subLen == 0) return pos;
+    if (subLen > thisLen - pos) return NPOS;
+    if (subLen == 1) return this->find(sub.cStr()[0], pos);
 
     const char* base = cStr();
     const char* haystack = base + pos;
     const char* haystackEnd = base + thisLen;
     const char* needle = sub.cStr();
-    const char* needleEnd = needle +subLen;
+    const char* needleEnd = needle + subLen;
 
     const char* it;
-
-    
     if (subLen < 8) {
-        it = search(haystack, haystackEnd, needle, needleEnd);
+        it = std::search(haystack, haystackEnd, needle, needleEnd);
     } else {
-        it = search(haystack, haystackEnd, boyer_moore_searcher(needle, needleEnd));
+        it = std::search(haystack, haystackEnd,
+                         std::boyer_moore_searcher(needle, needleEnd));
     }
-
     return (it == haystackEnd) ? NPOS : static_cast<sizeT>(it - base);
 }
-sizeT str::find(char c, sizeT pos = 0) const {
+
+sizeT str::find(char c, sizeT pos) const {
     const sizeT thisLen = length();
-
     if (pos >= thisLen) return NPOS;
-
-    const char* p = static_cast<const char*>(memchr(cStr() + pos, c, thisLen - pos));
-
-    return p ? static_cast<sizeT>(p - cStr()) : NPOS;
+    const char* base = cStr();
+    const char* p = static_cast<const char*>(std::memchr(base + pos, c, thisLen - pos));
+    return p ? static_cast<sizeT>(p - base) : NPOS;
 }
+
+sizeT str::rfind(const str &sub, sizeT pos) const {
+    const sizeT thisLen = length();
+    const sizeT subLen  = sub.length();
+    if (subLen == 0) return (pos < thisLen) ? pos : thisLen;
+    if (subLen > thisLen) return NPOS;
+    if (pos > thisLen - subLen) pos = thisLen - subLen;
+
+    const char* base   = cStr();
+    const char* needle = sub.cStr();
+    for (sizeT i = pos + 1; i-- > 0; ) {
+        if (std::memcmp(base + i, needle, subLen) == 0) return i;
+    }
+    return NPOS;
+}
+
+sizeT str::rfind(char c, sizeT pos) const {
+    const sizeT thisLen = length();
+    if (thisLen == 0) return NPOS;
+    if (pos >= thisLen) pos = thisLen - 1;
+    const char* base = cStr();
+    for (sizeT i = pos + 1; i-- > 0; ) {
+        if (base[i] == c) return i;
+    }
+    return NPOS;
+}
+
+// ---------------------------------------------------------------------------
+// Replace
+// ---------------------------------------------------------------------------
 
 str str::replace(sizeT pos, sizeT count, const str &with) const {
     const sizeT thisLen = length();
-
     if (pos > thisLen) pos = thisLen;
-    if (count > thisLen - pos) count = thisLen-pos;
-
+    if (count > thisLen - pos) count = thisLen - pos;
     const sizeT withLen = with.length();
     const sizeT tailLen = thisLen - pos - count;
-    const sizeT newLen = pos + withLen + tailLen;
-
-    char* out = static_cast<char*>(::es::getThread()->getTLAB()->alloc(newLen));
-    char* dst = out;
-
-    memcpy(dst, cStr(), pos);
-    dst += pos;
-    if (withLen) {
-        memcpy(dst, with.cStr(), withLen);
-        dst += withLen;
-    }
-    if (tailLen) {
-        memcpy(dst, cStr() + pos + count, tailLen);
-        dst += tailLen;
-    }
-
-    str result = str(out, newLen);
-
-    ::es::getThread()->getTLAB()->free(out);
-
-    return result;
+    std::string out;
+    out.reserve(pos + withLen + tailLen);
+    if (pos) out.append(cStr(), pos);
+    if (withLen) out.append(with.cStr(), withLen);
+    if (tailLen) out.append(cStr() + pos + count, tailLen);
+    return fromRaw(out.data(), out.size());
 }
-str str::replace(const str &from, const str &to) const {
-    const sizeT thisLen = length();
-    const sizeT fromLen = from.length();
-    const sizeT toLen = to.length();
 
+str str::replace(const str &from, const str &to) const {
+    const sizeT fromLen = from.length();
     if (fromLen == 0) return *this;
 
+    const sizeT thisLen = length();
     sizeT hits = 0, pos = 0;
     while (true) {
         const sizeT hit = find(from, pos);
@@ -327,52 +317,35 @@ str str::replace(const str &from, const str &to) const {
     }
     if (hits == 0) return *this;
 
-    const sizeT newLen = thisLen - hits * fromLen + hits * toLen;
-
-    char* out = static_cast<char*>(::es::getThread()->getTLAB()->alloc(newLen));
-    char* dst = out;
-    const char* src = cStr();
-    const char* repl = to.cStr();
-
+    std::string out;
+    const sizeT toLen = to.length();
+    out.reserve(thisLen + hits * toLen - hits * fromLen);
     pos = 0;
     while (true) {
         const sizeT hit = find(from, pos);
-
         if (hit == NPOS) {
-            const sizeT tail = thisLen - pos;
-            if (tail) { memcpy(dst, src + pos, tail); dst += tail; }
+            if (thisLen > pos) out.append(cStr() + pos, thisLen - pos);
             break;
         }
-
-        const sizeT chunk = hit - pos;
-
-        if (chunk) {
-            memcpy(dst, src + pos, chunk);
-            dst += chunk;
-        }
-        if (toLen) {
-            memcpy(dst, repl, toLen);
-            dst += toLen;
-        }
-
+        if (hit > pos) out.append(cStr() + pos, hit - pos);
+        if (toLen) out.append(to.cStr(), toLen);
         pos = hit + fromLen;
     }
-
-    str result = str(out, newLen);
-
-    ::es::getThread()->getTLAB()->free(out);
-    return result;
+    return fromRaw(out.data(), out.size());
 }
+
+// ---------------------------------------------------------------------------
+// Counting / splitting
+// ---------------------------------------------------------------------------
 
 sizeT str::count(char c) const {
     const char* base = cStr();
-    const char* p = base;
     const char* end = base + length();
+    const char* p = base;
     sizeT cnt = 0;
-
     while (p < end) {
         const char* hit = static_cast<const char*>(
-            memchr(p, c, static_cast<sizeT>(end - p))
+            std::memchr(p, c, static_cast<sizeT>(end - p))
         );
         if (!hit) break;
         cnt++;
@@ -382,67 +355,36 @@ sizeT str::count(char c) const {
 }
 sizeT str::count(const str &sub) const {
     const sizeT subLen = sub.length();
-
     if (subLen == 0) return length() + 1;
-
-    sizeT cnt = 0;
-    sizeT pos = 0;
+    sizeT cnt = 0, pos = 0;
     while (true) {
         const sizeT hit = find(sub, pos);
         if (hit == NPOS) break;
         cnt++;
         pos = hit + subLen;
     }
-
     return cnt;
 }
 sizeT str::countOverlapping(const str &sub) const {
     const sizeT subLen = sub.length();
-
     if (subLen == 0) return length() + 1;
-
-    sizeT cnt = 0;
-    sizeT pos = 0;
+    sizeT cnt = 0, pos = 0;
     while (true) {
         const sizeT hit = find(sub, pos);
         if (hit == NPOS) break;
         cnt++;
         pos = hit + 1;
     }
-
     return cnt;
 }
 
 sizeT str::countSplits(char delim) const {
-    const char* base = cStr();
-    const char* p = base;
-    const char* end = base + length();
-    sizeT cnt = 0;
-
-    while (p < end) {
-        const char* hit = static_cast<const char*>(
-            memchr(p, delim, static_cast<sizeT>(end - p))
-        );
-        if (!hit) break;
-        cnt++;
-        p = hit + 1;
-    }
-
-    return cnt + 1;
+    return count(delim) + 1;
 }
 sizeT str::countSplits(const str &delim) const {
     const sizeT dLen = delim.length();
     if (dLen == 0) return 1;
-
-    sizeT cnt = 0, pos = 0;
-    while (true) {
-        const sizeT hit = find(delim, pos);
-        if (hit == NPOS) break;
-        cnt++;
-        pos = hit + dLen;
-    }
-
-    return cnt + 1;
+    return count(delim) + 1;
 }
 
 ::es::arr<str> str::split() const {
@@ -456,80 +398,44 @@ sizeT str::countSplits(const str &delim) const {
     const char* base = cStr();
     const char* end = base + length();
     const char* p = base;
-
     while (true) {
         const char* hit = static_cast<const char*>(
-            memchr(p, delim, static_cast<size_t>(end - p))
+            std::memchr(p, delim, static_cast<size_t>(end - p))
         );
-
         if (!hit) {
             result.emplace(p, static_cast<sizeT>(end - p));
             break;
         }
-
         result.emplace(p, static_cast<sizeT>(hit - p));
-        
         p = hit + 1;
     }
-
     return result;
 }
 
 ::es::arr<str> str::split(str delim) const {
     ::es::arr<str> result;
-    
-    if (delim.length() == 0) {
+    const sizeT dLen = delim.length();
+    if (dLen == 0) {
         result.emplace(cStr(), length());
         return result;
     }
-
-    const char* base = cStr();
-    const char* end = base + length();
-    const char* p = base;
-    
-    const char* dStr = delim.cStr();
-    sizeT dLen = delim.length();
-
-    while (p < end) {
-        const char* hit = nullptr;
-        const char* search_end = end - dLen + 1;
-
-        for (const char* curr = p; curr <= search_end; ++curr) {
-            if (curr[0] == dStr[0] && memcmp(curr, dStr, dLen) == 0) {
-                hit = curr;
-                break;
-            }
-        }
-
-        if (!hit) {
-            result.emplace(p, static_cast<sizeT>(end - p));
+    const sizeT thisLen = length();
+    sizeT pos = 0;
+    while (true) {
+        const sizeT hit = find(delim, pos);
+        if (hit == NPOS) {
+            result.emplace(cStr() + pos, thisLen - pos);
             break;
         }
-
-        result.emplace(p, static_cast<sizeT>(hit - p));
-        
-        p = hit + dLen;
+        result.emplace(cStr() + pos, hit - pos);
+        pos = hit + dLen;
     }
-
     return result;
 }
 
-// ---- private helpers ----
-
-str str::fromRaw(const char* data, sizeT n) const {
-    if (n == 0) return str();
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
-    memcpy(buf, data, n);
-    buf[n] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-
-    return str(temp);
-}
-
-// ---- isEmpty / charAt ----
+// ---------------------------------------------------------------------------
+// Predicates / trimming
+// ---------------------------------------------------------------------------
 
 bool str::isEmpty() const {
     return length() == 0;
@@ -540,342 +446,454 @@ char str::charAt(sizeT index) const {
         ::es::raiseble::panic(
             ::es::ErrorCode::RuntimeError,
             "String index is out of bounds",
-            __FILE__,
-            __LINE__ - 6
+            __FILE__, __LINE__
         );
     }
     return cStr()[index];
 }
 
-// ---- rfind ----
-
-sizeT str::rfind(const str &sub, sizeT pos) const {
-    const sizeT thisLen = length();
-    const sizeT subLen  = sub.length();
-
-    if (subLen == 0) return (pos < thisLen) ? pos : thisLen;
-    if (subLen > thisLen) return NPOS;
-
-    if (pos == NPOS || pos > thisLen - subLen) {
-        pos = thisLen - subLen;
-    }
-
-    const char* base   = cStr();
-    const char* needle = sub.cStr();
-
-    sizeT i = pos;
-    while (true) {
-        if (memcmp(base + i, needle, subLen) == 0) return i;
-        if (i == 0) return NPOS;
-        --i;
-    }
-}
-
-sizeT str::rfind(char c, sizeT pos) const {
-    const sizeT thisLen = length();
-    if (thisLen == 0) return NPOS;
-
-    if (pos == NPOS || pos >= thisLen) pos = thisLen - 1;
-
-    const char* base = cStr();
-    sizeT i = pos;
-    while (true) {
-        if (base[i] == c) return i;
-        if (i == 0) return NPOS;
-        --i;
-    }
-}
-
-// ---- startsWith / endsWith / contains ----
-
 bool str::startsWith(const str &prefix) const {
     const sizeT pLen = prefix.length();
     if (pLen > length()) return false;
-    return memcmp(cStr(), prefix.cStr(), pLen) == 0;
+    return pLen == 0 || std::memcmp(cStr(), prefix.cStr(), pLen) == 0;
 }
-
 bool str::endsWith(const str &suffix) const {
-    const sizeT sLen    = suffix.length();
+    const sizeT sLen = suffix.length();
     const sizeT thisLen = length();
     if (sLen > thisLen) return false;
-    return memcmp(cStr() + (thisLen - sLen), suffix.cStr(), sLen) == 0;
+    return sLen == 0 ||
+        std::memcmp(cStr() + (thisLen - sLen), suffix.cStr(), sLen) == 0;
 }
-
-bool str::contains(const str &sub) const {
-    return find(sub) != NPOS;
-}
-
-bool str::contains(char c) const {
-    return find(c) != NPOS;
-}
-
-// ---- trim / trimLeft / trimRight ----
+bool str::contains(const str &sub) const { return find(sub) != NPOS; }
+bool str::contains(char c) const { return find(c) != NPOS; }
 
 str str::trim() const {
     const char* base = cStr();
-    const sizeT len  = length();
-
-    sizeT start = 0;
-    sizeT end   = len;
-
-    while (start < end && isspace(static_cast<unsigned char>(base[start]))) start++;
-    while (end > start && isspace(static_cast<unsigned char>(base[end - 1]))) end--;
-
+    const sizeT len = length();
+    sizeT start = 0, end = len;
+    while (start < end && std::isspace(static_cast<unsigned char>(base[start]))) start++;
+    while (end > start && std::isspace(static_cast<unsigned char>(base[end - 1]))) end--;
     if (start == 0 && end == len) return *this;
-
     return fromRaw(base + start, end - start);
 }
-
 str str::trimLeft() const {
     const char* base = cStr();
-    const sizeT len  = length();
-
+    const sizeT len = length();
     sizeT start = 0;
-    while (start < len && isspace(static_cast<unsigned char>(base[start]))) start++;
-
+    while (start < len && std::isspace(static_cast<unsigned char>(base[start]))) start++;
     if (start == 0) return *this;
     return fromRaw(base + start, len - start);
 }
-
 str str::trimRight() const {
     const char* base = cStr();
-    const sizeT len  = length();
-
+    const sizeT len = length();
     sizeT end = len;
-    while (end > 0 && isspace(static_cast<unsigned char>(base[end - 1]))) end--;
-
+    while (end > 0 && std::isspace(static_cast<unsigned char>(base[end - 1]))) end--;
     if (end == len) return *this;
     return fromRaw(base, end);
 }
 
-// ---- reverse / repeat ----
+// ---------------------------------------------------------------------------
+// Transformations
+// ---------------------------------------------------------------------------
 
 str str::reverse() const {
     const sizeT n = length();
     if (n <= 1) return *this;
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
+    std::string out(n, '\0');
     const char* src = cStr();
-    for (sizeT i = 0; i < n; i++) {
-        buf[i] = src[n - 1 - i];
-    }
-    buf[n] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return str(temp);
+    for (sizeT i = 0; i < n; ++i) out[i] = src[n - 1 - i];
+    return fromRaw(out.data(), out.size());
 }
 
 str str::repeat(sizeT times) const {
     if (times == 0) return str();
-
     const sizeT srcLen = length();
-    const sizeT n      = srcLen * times;
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
-    const char* src = cStr();
-    for (sizeT i = 0; i < times; i++) {
-        memcpy(buf + i * srcLen, src, srcLen);
+    if (srcLen == 0) return *this;
+    if (times > std::numeric_limits<sizeT>::max() / srcLen) {
+        ::es::raiseble::panic(
+            ::es::ErrorCode::RuntimeError,
+            "String repeat size overflow",
+            __FILE__, __LINE__
+        );
     }
-    buf[n] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return str(temp);
+    const sizeT n = srcLen * times;
+    std::string out;
+    out.reserve(n);
+    const char* src = cStr();
+    for (sizeT i = 0; i < times; ++i) out.append(src, srcLen);
+    return fromRaw(out.data(), out.size());
 }
-
-// ---- concat / operator+ / operator+= ----
 
 str str::concat(const str &other) const {
     const sizeT a = length();
     const sizeT b = other.length();
-    const sizeT n = a + b;
-
-    if (n == 0) return str();
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
-    memcpy(buf, cStr(), a);
-    memcpy(buf + a, other.cStr(), b);
-    buf[n] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return str(temp);
+    if (a == 0) return other;
+    if (b == 0) return *this;
+    std::string out;
+    out.reserve(a + b);
+    out.append(cStr(), a);
+    out.append(other.cStr(), b);
+    return fromRaw(out.data(), out.size());
 }
 
-str str::operator+(const str &other) const {
-    return concat(other);
-}
-
-str str::operator+(const char* other) const {
-    return concat(str(other));
-}
-
-str &str::operator+=(const str &other) {
-    *this = concat(other);
-    return *this;
-}
-
-str &str::operator+=(const char* other) {
-    *this = concat(str(other));
-    return *this;
-}
-
-str &str::operator+=(char c) {
-    char buf[2] = { c, '\0' };
-    *this = concat(str(buf));
-    return *this;
-}
-
-// ---- slice ----
+str str::operator+(const str &other) const { return concat(other); }
+str str::operator+(const char* other) const { return concat(str(other)); }
+str &str::operator+=(const str &other) { *this = concat(other); return *this; }
+str &str::operator+=(const char* other) { *this = concat(str(other)); return *this; }
+str &str::operator+=(char c) { char buf[2] = { c, '\0' }; *this = concat(str(buf)); return *this; }
 
 str str::slice(ptrdiff_t start, ptrdiff_t end) const {
     const ptrdiff_t len = static_cast<ptrdiff_t>(length());
-
     if (start < 0) start += len;
-    if (end   < 0) end   += len;
-
-    if (start < 0)   start = 0;
+    if (end < 0) end += len;
+    if (start < 0) start = 0;
     if (start > len) start = len;
-    if (end   < 0)   end   = 0;
-    if (end   > len) end   = len;
-    if (end   < start) end = start;
-
+    if (end < 0) end = 0;
+    if (end > len) end = len;
+    if (end < start) end = start;
     return fromRaw(cStr() + start, static_cast<sizeT>(end - start));
 }
-
-// ---- compare ----
 
 int str::compare(const str &other) const {
     const sizeT a = length();
     const sizeT b = other.length();
     const sizeT m = (a < b) ? a : b;
-
-    int cmp = memcmp(cStr(), other.cStr(), m);
+    int cmp = m ? std::memcmp(cStr(), other.cStr(), m) : 0;
     if (cmp != 0) return cmp;
     if (a < b) return -1;
-    if (a > b) return  1;
+    if (a > b) return 1;
     return 0;
 }
 
-bool str::operator<(const str &other)  const { return compare(other) <  0; }
-bool str::operator>(const str &other)  const { return compare(other) >  0; }
+bool str::operator<(const str &other) const  { return compare(other) < 0; }
+bool str::operator>(const str &other) const  { return compare(other) > 0; }
 bool str::operator<=(const str &other) const { return compare(other) <= 0; }
 bool str::operator>=(const str &other) const { return compare(other) >= 0; }
-
-// ---- insert / remove ----
 
 str str::insert(sizeT pos, const str &toInsert) const {
     const sizeT thisLen = length();
     if (pos > thisLen) pos = thisLen;
-
     const sizeT insLen = toInsert.length();
-    const sizeT newLen = thisLen + insLen;
-
     if (insLen == 0) return *this;
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(newLen + 1));
-    memcpy(buf, cStr(), pos);
-    memcpy(buf + pos, toInsert.cStr(), insLen);
-    memcpy(buf + pos + insLen, cStr() + pos, thisLen - pos);
-    buf[newLen] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return str(temp);
+    std::string out;
+    out.reserve(thisLen + insLen);
+    if (pos) out.append(cStr(), pos);
+    out.append(toInsert.cStr(), insLen);
+    if (thisLen > pos) out.append(cStr() + pos, thisLen - pos);
+    return fromRaw(out.data(), out.size());
 }
 
 str str::remove(sizeT pos, sizeT count) const {
     const sizeT thisLen = length();
     if (pos > thisLen) pos = thisLen;
     if (count > thisLen - pos) count = thisLen - pos;
-
     if (count == 0) return *this;
-
-    const sizeT newLen = thisLen - count;
-    if (newLen == 0) return str();
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(newLen + 1));
-    memcpy(buf, cStr(), pos);
-    memcpy(buf + pos, cStr() + pos + count, thisLen - pos - count);
-    buf[newLen] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return str(temp);
+    std::string out;
+    out.reserve(thisLen - count);
+    if (pos) out.append(cStr(), pos);
+    if (thisLen > pos + count) out.append(cStr() + pos + count, thisLen - pos - count);
+    return fromRaw(out.data(), out.size());
 }
-
-// ---- padLeft / padRight ----
 
 str str::padLeft(sizeT width, char padChar) const {
     const sizeT thisLen = length();
     if (thisLen >= width) return *this;
-
-    const sizeT padLen = width - thisLen;
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(width + 1));
-    memset(buf, padChar, padLen);
-    memcpy(buf + padLen, cStr(), thisLen);
-    buf[width] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return str(temp);
+    std::string out(width - thisLen, padChar);
+    out.append(cStr(), thisLen);
+    return fromRaw(out.data(), out.size());
 }
-
 str str::padRight(sizeT width, char padChar) const {
     const sizeT thisLen = length();
     if (thisLen >= width) return *this;
-
-    const sizeT padLen = width - thisLen;
-
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(width + 1));
-    memcpy(buf, cStr(), thisLen);
-    memset(buf + thisLen, padChar, padLen);
-    buf[width] = '\0';
-
-    stuff::tempStr temp = this->makeBoxed(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return str(temp);
+    std::string out;
+    out.reserve(width);
+    out.append(cStr(), thisLen);
+    out.append(width - thisLen, padChar);
+    return fromRaw(out.data(), out.size());
 }
 
-// ---- toStdString / toInt / toDouble / toBool ----
+// ---------------------------------------------------------------------------
+// Conversions
+// ---------------------------------------------------------------------------
 
 std::string str::toStdString() const {
     return std::string(cStr(), length());
 }
-
 int str::toInt() const {
-    const sizeT n = length();
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
-    memcpy(buf, cStr(), n);
-    buf[n] = '\0';
-    int result = atoi(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return result;
+    const std::string s = toStdString();
+    return std::atoi(s.c_str());
 }
-
 double str::toDouble() const {
-    const sizeT n = length();
-    char* buf = static_cast<char*>(::es::getThread()->getTLAB()->alloc(n + 1));
-    memcpy(buf, cStr(), n);
-    buf[n] = '\0';
-    double result = atof(buf);
-    ::es::getThread()->getTLAB()->free(buf);
-    return result;
+    const std::string s = toStdString();
+    return std::atof(s.c_str());
 }
-
 bool str::toBool() const {
     if (length() == 0) return false;
-
-    str low = this->lower();
+    const str low = this->lower();
     const char* s = low.cStr();
     const sizeT n = low.length();
-
-    if (n == 1 && s[0] == '0')                    return false;
-    if (n == 5 && memcmp(s, "false", 5) == 0)    return false;
-    if (n == 2 && memcmp(s, "no", 2) == 0)       return false;
-    if (n == 3 && memcmp(s, "off", 3) == 0)      return false;
-
+    if (n == 1 && s[0] == '0') return false;
+    if (n == 5 && std::memcmp(s, "false", 5) == 0) return false;
+    if (n == 2 && std::memcmp(s, "no", 2) == 0) return false;
+    if (n == 3 && std::memcmp(s, "off", 3) == 0) return false;
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// any -> str / any helpers defined here to keep include graph acyclic
+// ---------------------------------------------------------------------------
+
+any::any(str s) {
+    rawValue = ::ESLowcode::boxAtom(s.localAtom);
+}
+any::any(const char* s) {
+    str t(s);
+    rawValue = ::ESLowcode::boxAtom(t.localAtom);
+}
+any::any(char* s) {
+    str t(s);
+    rawValue = ::ESLowcode::boxAtom(t.localAtom);
+}
+any::any(const char* s, sizeT len) {
+    str t(s, len);
+    rawValue = ::ESLowcode::boxAtom(t.localAtom);
+}
+any::any(const ::std::string& s) {
+    str t(s);
+    rawValue = ::ESLowcode::boxAtom(t.localAtom);
+}
+
+str any::asStr() const {
+    if (!isAtom()) wrongType("any: value is not str");
+    return str(rawValue);
+}
+bool any::tryAsStr(str& out) const {
+    if (!isAtom()) return false;
+    out = str(rawValue);
+    return true;
+}
+
+bool any::truthy() const {
+    switch (tag()) {
+        case ::ESLowcode::TypeTag::nothing:
+            return false;
+        case ::ESLowcode::TypeTag::boolOrScalar:
+            return ::ESLowcode::unboxBool(rawValue);
+        case ::ESLowcode::TypeTag::fixNum:
+            return ::ESLowcode::unboxFixnum(rawValue) != 0;
+        case ::ESLowcode::TypeTag::fltNum:
+            return ::ESLowcode::unboxFlt(rawValue) != 0.0;
+        case ::ESLowcode::TypeTag::symbol: {
+            const str s(rawValue);
+            return s.length() != 0;
+        }
+        case ::ESLowcode::TypeTag::error:
+            return ::ESLowcode::unboxError(rawValue) != 0;
+        case ::ESLowcode::TypeTag::gcPtr:
+            return rawGCPtr() != nullptr;
+        case ::ESLowcode::TypeTag::rawOrFFI:
+            return ::ESLowcode::unboxForeign(rawValue) != nullptr;
+    }
+    return false;
+}
+
+str any::typeString() const {
+    switch (tag()) {
+        case ::ESLowcode::TypeTag::nothing:
+            return isUndefined() ? "undefined" : "null";
+        case ::ESLowcode::TypeTag::boolOrScalar: return "bool";
+        case ::ESLowcode::TypeTag::error: return "error";
+        case ::ESLowcode::TypeTag::fixNum: return "int";
+        case ::ESLowcode::TypeTag::fltNum: return "flt";
+        case ::ESLowcode::TypeTag::gcPtr: return "gcPtr";
+        case ::ESLowcode::TypeTag::rawOrFFI: return "rawObject";
+        case ::ESLowcode::TypeTag::symbol: return "str";
+    }
+    return "unknown";
+}
+str any::typeName() const {
+    return typeString();
+}
+
+str any::toString() const {
+    std::ostringstream oss;
+    oss << *this;
+    return str(oss.str());
+}
+
+namespace {
+std::string escapeString(const char* data, sizeT len) {
+    std::string out;
+    out.reserve(len + 2);
+    out.push_back('"');
+    static const char hex[] = "0123456789abcdef";
+    for (sizeT i = 0; i < len; ++i) {
+        const unsigned char c = static_cast<unsigned char>(data[i]);
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c >= 0x20 && c < 0x7f) {
+                    out.push_back(static_cast<char>(c));
+                } else {
+                    out += "\\x";
+                    out.push_back(hex[(c >> 4) & 0xF]);
+                    out.push_back(hex[c & 0xF]);
+                }
+                break;
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+}
+
+str any::repr() const {
+    std::ostringstream oss;
+    switch (tag()) {
+        case ::ESLowcode::TypeTag::nothing:
+            return isUndefined() ? "undefined" : "null";
+        case ::ESLowcode::TypeTag::boolOrScalar:
+            return ::ESLowcode::unboxBool(rawValue) ? "true" : "false";
+        case ::ESLowcode::TypeTag::fixNum:
+            return ::std::to_string(::ESLowcode::unboxFixnum(rawValue));
+        case ::ESLowcode::TypeTag::fltNum: {
+            oss << ::std::setprecision(::std::numeric_limits<flt>::max_digits10)
+                << ::ESLowcode::unboxFlt(rawValue);
+            return str(oss.str());
+        }
+        case ::ESLowcode::TypeTag::error: {
+            const uint64_t id = ::ESLowcode::unboxError(rawValue);
+            oss << "error(" << id << ")";
+            return str(oss.str());
+        }
+        case ::ESLowcode::TypeTag::symbol: {
+            const str s(rawValue);
+            const std::string escaped = escapeString(s.cStr(), s.length());
+            return str(escaped);
+        }
+        case ::ESLowcode::TypeTag::gcPtr:
+            oss << "gcPtr(0x" << std::hex
+                << reinterpret_cast<uintptr_t>(rawGCPtr()) << ")";
+            return str(oss.str());
+        case ::ESLowcode::TypeTag::rawOrFFI:
+            oss << "foreign(0x" << std::hex
+                << reinterpret_cast<uintptr_t>(::ESLowcode::unboxForeign(rawValue))
+                << ")";
+            return str(oss.str());
+    }
+    return "unknown";
+}
+
+std::ostream& operator<<(std::ostream& os, const any& value) {
+    switch (value.tag()) {
+        case ::ESLowcode::TypeTag::nothing:
+            return os << (value.isUndefined() ? "undefined" : "null");
+        case ::ESLowcode::TypeTag::boolOrScalar:
+            return os << (::ESLowcode::unboxBool(value.raw()) ? "true" : "false");
+        case ::ESLowcode::TypeTag::fixNum:
+            return os << ::ESLowcode::unboxFixnum(value.raw());
+        case ::ESLowcode::TypeTag::fltNum: {
+            const auto oldPrecision = os.precision();
+            os << ::std::setprecision(::std::numeric_limits<flt>::max_digits10)
+               << ::ESLowcode::unboxFlt(value.raw());
+            os.precision(oldPrecision);
+            return os;
+        }
+        case ::ESLowcode::TypeTag::error: {
+            const uint64_t id = ::ESLowcode::unboxError(value.raw());
+            const error e = ::getErrorById(static_cast<int>(id));
+            if (e && e->message) {
+                return os << "error(" << id << "): " << e->message;
+            }
+            return os << "error(" << id << ")";
+        }
+        case ::ESLowcode::TypeTag::symbol: {
+            const str s(value.raw());
+            os.write(s.cStr(), static_cast<::std::streamsize>(s.length()));
+            return os;
+        }
+        case ::ESLowcode::TypeTag::gcPtr: {
+            const auto oldFlags = os.flags();
+            os << "gcPtr(0x" << ::std::hex
+               << reinterpret_cast<uintptr_t>(value.asGCPtrRaw()) << ")";
+            os.flags(oldFlags);
+            return os;
+        }
+        case ::ESLowcode::TypeTag::rawOrFFI: {
+            const auto oldFlags = os.flags();
+            os << "foreign(0x" << ::std::hex
+               << reinterpret_cast<uintptr_t>(
+                      ::ESLowcode::unboxForeign(value.raw()))
+               << ")";
+            os.flags(oldFlags);
+            return os;
+        }
+    }
+    return os;
+}
+
+std::istream& operator>>(std::istream& is, any& value) {
+    std::string token;
+    if (!(is >> token)) return is;
+
+    if (token == "null" || token == "nil") {
+        value = any();
+        return is;
+    }
+    if (token == "undefined") {
+        value = any::makeUndefined();
+        return is;
+    }
+    if (token == "true") {
+        value = any(true);
+        return is;
+    }
+    if (token == "false") {
+        value = any(false);
+        return is;
+    }
+
+    // Integer first.
+    {
+        errno = 0;
+        char* end = nullptr;
+        const long long parsed = std::strtoll(token.c_str(), &end, 10);
+        if (end == token.c_str() + token.size() && end != token.c_str() &&
+            errno != ERANGE) {
+            value = any(static_cast<more>(parsed));
+            return is;
+        }
+    }
+    // Then floating point.
+    {
+        errno = 0;
+        char* end = nullptr;
+        const double parsed = std::strtod(token.c_str(), &end);
+        if (end == token.c_str() + token.size() && end != token.c_str() &&
+            errno != ERANGE) {
+            value = any(parsed);
+            return is;
+        }
+    }
+    // Fallback: string token.
+    value = any(str(token));
+    return is;
+}
+
+std::ostream& operator<<(std::ostream& os, const str& value) {
+    os.write(value.cStr(), static_cast<::std::streamsize>(value.length()));
+    return os;
+}
+
+std::istream& operator>>(std::istream& is, str& value) {
+    std::string token;
+    if (is >> token) {
+        value = str(token);
+    }
+    return is;
 }

@@ -1,24 +1,23 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 #include <cstddef>
+#include <cstdlib>
 #include <new>
 #include <utility>
 #include <type_traits>
 #include <initializer_list>
 #include "typing/typing.hpp"
+#include "errors/panic.h"
+#include "collections/array/array_fwd.h"
 
 namespace es {
-
-namespace stuff {
-/// @brief Default chunk size for arr containers.
-const constexpr sizeT CHUNK_SIZE = 16;
-}
 
 /**
  * @brief Dynamic chunked array container with custom memory allocation.
  * 
- * @details This container stores elements in fixed-size chunks, allocated through
- *          the thread-local allocation buffer (TLAB). It provides O(1) amortized
+ * @details This container stores elements in fixed-size chunks allocated
+ *          with the standard heap allocator. It provides O(1) amortized
  *          append operations and efficient memory management for runtime environments.
  * 
  *          The chunked structure allows for:
@@ -32,8 +31,8 @@ const constexpr sizeT CHUNK_SIZE = 16;
  * @note This container is move-only by default. Copy operations are explicitly
  *       defined and perform deep copies of all elements.
  * 
- * @warning Elements are constructed in-place using placement new. Ensure that
- *          the TLAB allocator provides properly aligned memory.
+ * @warning Elements are constructed in-place using placement new and are
+ *          destroyed explicitly by the container.
  * 
  * @code
  * // Basic usage
@@ -55,7 +54,7 @@ const constexpr sizeT CHUNK_SIZE = 16;
  * numbers = {10, 20, 30};
  * @endcode
  */
-template<typename T, sizeT chunkSize = ::es::stuff::CHUNK_SIZE>
+template<typename T, sizeT chunkSize>
 class arr {
 private:
     T** chunks = nullptr;           ///< Array of pointers to memory chunks
@@ -71,49 +70,54 @@ private:
         return chunkCapacity + chunkSize;
     }
 
-    /**
-     * @brief Grow the chunk pointer array when capacity is exceeded.
-     * 
-     * @details Allocates a new chunk pointer array with increased capacity,
-     *          copies existing chunk pointers, and frees the old array.
-     *          Does not reallocate individual chunks.
-     */
-    void grow() {
-        if (_length < capacity) [[unlikely]] return;
-        
-        const sizeT newCap = nextStep();
-        void* raw = ::es::getThread()->getTLAB()->alloc(sizeof(T*) * newCap);
-        T** fresh = static_cast<T**>(raw);
-        
-        // Initialize all pointers to nullptr
-        for (sizeT i = 0; i < newCap; ++i) fresh[i] = nullptr;
+    [[noreturn]] static void oom() {
+        ::es::raiseble::panic(
+            ::es::ErrorCode::OutOfMemory,
+            "arr: out of memory",
+            __FILE__, __LINE__
+        );
+    }
 
+    /**
+     * @brief Grow the chunk pointer table to at least @p neededChunks.
+     */
+    void growTo(sizeT neededChunks) {
+        sizeT newCap = chunkCapacity;
+        while (newCap < neededChunks) {
+            if (newCap > SIZE_MAX - chunkSize) oom();
+            newCap += chunkSize;
+        }
+        if (newCap == chunkCapacity) return;
+
+        void* raw = std::malloc(sizeof(T*) * newCap);
+        if (!raw) oom();
+        T** fresh = static_cast<T**>(raw);
+        for (sizeT i = 0; i < newCap; ++i) fresh[i] = nullptr;
         if (chunks != nullptr) {
             for (sizeT i = 0; i < chunkCapacity; ++i) fresh[i] = chunks[i];
-            ::es::getThread()->getTLAB()->free(chunks);
+            std::free(chunks);
         }
-        
         chunks = fresh;
         chunkCapacity = newCap;
         capacity = newCap * chunkSize;
     }
 
+    void grow() {
+        if (chunkCapacity > SIZE_MAX - chunkSize) oom();
+        growTo(chunkCapacity + chunkSize);
+    }
+
     /**
      * @brief Ensure memory is allocated for the given index.
-     * 
-     * @param index Element index to ensure capacity for.
      * @return Pointer to the chunk containing the element.
-     * 
-     * @details Grows the chunk array if necessary and allocates a new chunk
-     *          if the target chunk doesn't exist yet.
      */
     T* ensure(sizeT index) {
-        if (index >= capacity) {
-            grow();
-        }
+        if (chunkSize == 0) oom();
         const sizeT ci = index / chunkSize;
+        if (ci >= chunkCapacity) growTo(ci + 1);
         if (chunks[ci] == nullptr) {
-            void* raw = ::es::getThread()->getTLAB()->alloc(sizeof(T) * chunkSize);
+            void* raw = std::malloc(sizeof(T) * chunkSize);
+            if (!raw) oom();
             chunks[ci] = static_cast<T*>(raw);
         }
         return chunks[ci];
@@ -423,6 +427,14 @@ public:
      * @note For read-only access without growth, use the const version.
      */
     T& operator[](sizeT index) {
+        if (index >= _length) {
+            while (_length <= index) {
+                T* chunk = ensure(_length);
+                const sizeT off = _length % chunkSize;
+                new (chunk + off) T();
+                ++_length;
+            }
+        }
         T* chunk = ensure(index);
         return chunk[index % chunkSize];
     }
@@ -436,7 +448,21 @@ public:
      * @warning No bounds checking. Behavior is undefined if index >= length().
      */
     const T& operator[](sizeT index) const {
+        if (index >= _length) {
+            ::es::raiseble::panic(
+                ::es::ErrorCode::RuntimeError,
+                "arr: index out of bounds",
+                __FILE__, __LINE__
+            );
+        }
         const sizeT ci = index / chunkSize;
+        if (ci >= chunkCapacity || chunks[ci] == nullptr) {
+            ::es::raiseble::panic(
+                ::es::ErrorCode::RuntimeError,
+                "arr: corrupted chunk table",
+                __FILE__, __LINE__
+            );
+        }
         return chunks[ci][index % chunkSize];
     }
 
@@ -476,10 +502,10 @@ public:
         if (chunks) {
             for (sizeT i = 0; i < chunkCapacity; ++i) {
                 if (chunks[i] != nullptr) {
-                    ::es::getThread()->getTLAB()->free(chunks[i]);
+                    std::free(chunks[i]);
                 }
             }
-            ::es::getThread()->getTLAB()->free(chunks);
+            std::free(chunks);
         }
         
         chunks = nullptr;

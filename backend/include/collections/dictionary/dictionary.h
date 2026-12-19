@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 #include "threads/context.h"
 #include "meta/shape_map.h"
@@ -41,8 +42,13 @@ public:
      * @param value The value to store.
      */
     void append(atom key, T value) {
+        const uint16_t existing = ::ESLowcode::findPropertyOffset(currentShape, key);
+        if (existing != ::invalidIndex) {
+            data[existing - 1] = ::std::move(value);
+            return;
+        }
         sizeT index = data.length() + 1;
-        currentShape = ::ESLowcode::transitionShape(currentShape, key, index);
+        currentShape = ::ESLowcode::transitionShape(currentShape, key, static_cast<uint16_t>(index));
         data.append(::std::move(value));
     }
 
@@ -52,10 +58,7 @@ public:
      * @param value The value to store.
      */
     void append(str key, T value) {
-        atom a = key.getAtom();
-        sizeT index = data.length() + 1;
-        currentShape = ::ESLowcode::transitionShape(currentShape, a, index);
-        data.append(::std::move(value));
+        append(key.getAtom(), ::std::move(value));
     }
 
     /**
@@ -84,7 +87,7 @@ public:
         atom a = key.getAtom();
         uint16_t offset = ::ESLowcode::findPropertyOffset(currentShape, a);
         
-        if (offset == ::ESLowcode::invalidIndex) {
+        if (offset == ::invalidIndex) {
             append(key, T{});
             offset = ::ESLowcode::findPropertyOffset(currentShape, a);
         }
@@ -102,7 +105,7 @@ public:
     T& operator[](atom key) {
         uint16_t offset = ::ESLowcode::findPropertyOffset(currentShape, key);
         
-        if (offset == ::ESLowcode::invalidIndex) {
+        if (offset == ::invalidIndex) {
             append(key, T{});
             offset = ::ESLowcode::findPropertyOffset(currentShape, key);
         }
@@ -120,7 +123,7 @@ public:
         atom a = key.getAtom();
         uint16_t offset = ::ESLowcode::findPropertyOffset(currentShape, a);
         
-        if (offset == ::ESLowcode::invalidIndex) [[unlikely]] {
+        if (offset == ::invalidIndex) [[unlikely]] {
             ::es::raiseble::panic(
                 ::es::ErrorCode::RuntimeError,
                 "Key not found in dict",
@@ -141,7 +144,7 @@ public:
     const T& operator[](atom key) const {
         uint16_t offset = ::ESLowcode::findPropertyOffset(currentShape, key);
         
-        if (offset == ::ESLowcode::invalidIndex) [[unlikely]] {
+        if (offset == ::invalidIndex) [[unlikely]] {
             ::es::raiseble::panic(
                 ::es::ErrorCode::RuntimeError,
                 "Key not found in dict",
@@ -173,6 +176,14 @@ public:
      * @endcode
      */
     template<typename Func>
+    void foreach(Func&& func) {
+        if (!currentShape || currentShape->propertyCount == 0) return;
+        for (uint16_t i = 0; i < currentShape->propertyCount; ++i) {
+            func(currentShape->propArray[i].nameAtom, data[i]);
+        }
+    }
+
+    template<typename Func>
     void foreach(Func&& func) const {
         if (!currentShape || currentShape->propertyCount == 0) return;
         for (uint16_t i = 0; i < currentShape->propertyCount; ++i) {
@@ -203,6 +214,9 @@ public:
     }
 
     ::ESLowcode::Shape* getShape() {
+        return currentShape;
+    }
+    const ::ESLowcode::Shape* getShape() const {
         return currentShape;
     }
 
@@ -280,18 +294,18 @@ public:
      * 
      * @return bool value: true if there is field with same key, or false
      */
-    bool has(str name) {
-        return ::ESLowcode::hasProperty(name.getAtom())
+    bool has(str name) const {
+        return ::ESLowcode::hasProperty(currentShape, name.getAtom());
     }
     /**
      * @brief checks if `dict` has property with the key of `name`
      * 
-     * @param name name of the parameter you want to check
+     * @param name atom of the property
      * 
      * @return bool value: true if there is field with same key, or false
      */
-    bool has(atom name) {
-        return ::ESLowcode::hasProperty(name)
+    bool has(atom name) const {
+        return ::ESLowcode::hasProperty(currentShape, name);
     }
 };
 

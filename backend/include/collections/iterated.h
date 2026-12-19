@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstddef>
@@ -6,10 +7,11 @@
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#include <tuple>
 
-#include "backend/include/typing/typing.hpp"
-#include "lowcode/include/errors/error_codes.h"
-#include "lowcode/include/errors/panic.h"
+#include "typing/typing.hpp"
+#include "errors/error_codes.h"
+#include "errors/panic.h"
 
 namespace es {
 

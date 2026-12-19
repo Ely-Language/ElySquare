@@ -1,17 +1,17 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstddef>
 #include <functional>
+#include <iosfwd>
 #include <string>
 
 #include "any/any.h"
-#include "collections/array/array.h"
+#include "collections/array/array_fwd.h"
 #include "typing/typing.hpp"
 
 #include "meta/exbox_core.h"
-#include "meta/starid.h"
-#include "threads/context.h"
 
 // SUBSTRING NOT FOUND
 static constexpr sizeT NPOS = ~sizeT(0);
@@ -26,12 +26,12 @@ namespace stuff {
 struct tempStr {
     atom localAtom;
     size_t length;
-    tempStr(::ESLowcode::taggedValue val, atom localAtom, size_t len)
-    : localAtom(localAtom), length(len) {}
+    tempStr(atom atomValue, size_t len)
+    : localAtom(atomValue), length(len) {}
 };
 }
 
-typedef class alignas(8) any;
+class alignas(8) any;
 
 /**
  * @brief A reference-counted, atom-interned string type for the Ely language.
@@ -39,17 +39,14 @@ typedef class alignas(8) any;
  * `str` is the primary string type in Ely. Unlike `std::string`, it uses
  * **atom-based interning** for efficient equality comparison and lookup:
  *
- * - **SSO (Short String Optimization)**: strings < 4 chars are stored as
- *   inline atoms via `charToAtom()` — no heap allocation needed.
- * - **SSO Extended**: strings 4–7 chars are stored as SSO-tagged values
- *   (up to 7 ASCII bytes packed into a 64-bit `taggedValue`).
- * - **StarID**: strings ≥ 8 chars are interned in the thread-local
- *   `ALAR` (Arena-Local Atom Registry) and referenced by a 32-bit atom.
+ * - All strings are interned in the thread-local `ALAR` (Arena-Local
+ *   Atom Registry) and referenced by a 32-bit StarID atom.
+ * - Explicit lengths are preserved, so embedded NUL bytes are supported.
  *
  * Equality comparison is O(1) — it compares `localAtom` values, not
  * character-by-character content.
  *
- * @note All string data is owned by the ALAR and TLAB arenas. The `str`
+ * @note All string data is owned by the ALAR. The `str`
  *       object itself is only 8 bytes (atom (4) + version (1) + padding (3)).
  *
  * @par Example
@@ -61,30 +58,35 @@ typedef class alignas(8) any;
  *   str s3 = "  Hello, World!  ";
  *   str upper = s3.trim().upper();    // "HELLO, WORLD!"
  *
- *   auto parts = s3.split(',');       // dynIter<str>
+ *   auto parts = s3.split(',');       // arr<str>
  *   for (auto& part : parts) {
  *       console.print(part.trim());
  *   }
  * @endcode
  */
-typedef class alignas(8) str {
+class alignas(8) str {
 private:
-    // ::ESLowcode::taggedValue raw;
-    atom localAtom;
-    uint8_t version;
+    atom localAtom = 0;
+    uint8_t version = 0;
 
     /**
-     * @brief Box a raw C string into the appropriate representation.
+     * @brief Intern a raw byte range into the thread-local ALAR.
      *
-     * Dispatches based on string length:
-     * - `< 4 chars` → inline atom via `charToAtom()`
-     * - `4–7 chars` → SSO-tagged value via `boxSSO()`
-     * - `≥ 8 chars` → StarID in ALAR via `staridize()`
+     * Unlike the public constructors this accepts an explicit length,
+     * so embedded NUL bytes are preserved.
      *
-     * @param s Raw null-terminated string.
-     * @return A `tempStr` containing the computed atom and length.
+     * @param s   Raw data pointer (may be nullptr only when len == 0).
+     * @param len Number of bytes.
+     * @return Interned atom + length.
      */
-    stuff::tempStr makeBoxed(char* s) const;
+    stuff::tempStr makeBoxed(const char* s, sizeT len) const;
+
+    /**
+     * @brief Construct directly from an interned tempStr.
+     */
+    explicit str(stuff::tempStr temp) {
+        this->localAtom = temp.localAtom;
+    }
 
     /**
      * @brief Increment the version counter.
@@ -109,6 +111,12 @@ private:
     friend class any;
 
 public:
+    /// Tag type for constructing a str from an already interned atom without
+    /// touching the thread-local ALAR.
+    struct rawAtomTag {};
+
+    str(rawAtomTag, atom a) : localAtom(a) {}
+
     // Constructors
 
     /**
@@ -158,8 +166,7 @@ public:
      *
      * @param v A 64-bit tagged value.
      *
-     * @code taggedValue tv = boxSSO("hi", 2); str s(tv); @endcode
-     */
+         */
     str(::ESLowcode::taggedValue v);
     /**
      * @brief Construct from an `any` value.
@@ -181,16 +188,16 @@ public:
     bool operator==(const str &other) const;
     bool operator==(char* other) const;
     bool operator==(const char* other) const;
-    bool operator==(std::string &other) const;
+    bool operator==(const std::string &other) const;
 
-    bool operator!=(str &other) const;
+    bool operator!=(const str &other) const;
     bool operator!=(char* other) const;
     bool operator!=(const char* other) const;
-    bool operator!=(std::string &other) const;
+    bool operator!=(const std::string &other) const;
 
     char operator[](sizeT index);
 
-    atom getAtom() {
+    atom getAtom() const {
         return localAtom;
     }
 
@@ -240,9 +247,10 @@ public:
      * @brief Extract a substring starting at @p position.
      *
      * @param position Zero-based index of the first character.
-     * @param charCount Number of characters to extract (default: 1).
+     * @param charCount Number of characters to extract (default: 1); clamped
+     *        to the end of the string.
      * @return A new `str` containing the extracted portion.
-     * @throws Calls `es::raiseble::panic` if the range is out of bounds.
+     * @throws Calls `es::raiseble::panic` if position is out of bounds.
      *
      * @code str s = "Hello, World!";
      *       str sub = s.substr(7, 5);   // "World"
@@ -685,3 +693,8 @@ public:
     bool toBool() const;
 
 };
+
+/// Stream output writes the raw string bytes (binary safe).
+std::ostream& operator<<(std::ostream& os, const str& value);
+/// Stream input reads one whitespace-delimited token.
+std::istream& operator>>(std::istream& is, str& value);

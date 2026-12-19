@@ -1,29 +1,28 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstdint>
-
-#include "strings/str.h"
-#include "any/any.h"
-#include "collections/array/array.h"
-#include "collections/dictionary/dictionary.h"
+#include <cstddef>
 
 /**
- * @brief Type aliases for the ElySquare runtime.
+ * @brief Core type aliases for the ElySquare runtime.
  *
- * Provides compact type names used throughout the codebase:
- * - Integer types: byte, ubyte, ushort, uint, more, umore, sizeT
- * - Float types: flt (double), noised (double, in-progress)
- * - String types: str, atom
- * - Sentinel types: sentinel, null, undefined
+ * All runtime components use these compact names. Only fundamental types
+ * are defined here; containers and strings are declared in their own
+ * headers to keep the include graph acyclic.
  */
-
-typedef class alignas(8) any;
 
 // INT ========================================================================
 
-/// 8-bit signed integer.
+/// 8-bit signed integer. If Windows headers were included by user code
+/// before this header, `byte` is already their unsigned char typedef and
+/// redefining it would be a compile error.
+#if defined(_WIN32) && defined(_WINDOWS_) && !defined(ESL_WINDOWS_BYTE_RENAMED)
+// Windows' own `byte` typedef is already visible.
+#else
 typedef int8_t byte;
+#endif
 
 /// 64-bit signed integer (extended precision).
 typedef signed long long more;
@@ -43,18 +42,18 @@ typedef unsigned long long umore;
 /// Ely's size type — alias for std::size_t.
 typedef size_t sizeT;
 
-// FLOAT ==========================================================================
+// FLOAT ======================================================================
 
-/// Floating-point type (in-progress, currently same as flt).
+/// Floating-point type (reserved; currently same as flt).
 typedef double noised;
 
 /// Basic floating-point type — IEEE 754 double.
 typedef double flt;
 
-// STR ============================================================================
+// STR ========================================================================
 
-/// Ely string type — reference to the str class.
-typedef class alignas(8) str;
+/// Forward declaration of the Ely string class.
+class alignas(8) str;
 
 /// Atom type — 32-bit interned string identifier.
 typedef uint32_t atom;
@@ -62,7 +61,7 @@ typedef uint32_t atom;
 /// Sentinel value for broken/corrupted atoms.
 const atom brokenAtom = UINT32_MAX;
 
-// NULL ===========================================================================
+// NULL =======================================================================
 
 /// Opaque sentinel type.
 typedef void sentinel;
@@ -75,11 +74,14 @@ typedef sentinel undefined;
 
 /**
  * @brief Sentinel state enumeration.
+ *
+ * Scoped so that enumerator names do not collide with the `null` and
+ * `undefined` typedefs above.
  */
-enum SentinelState : uint8_t {
+enum class SentinelState : uint8_t {
     null,       ///< Represents null/nil.
     undefined   ///< Represents undefined/uninitialized.
 };
 
 /// Sentinel value for invalid indices.
-#define invalidIndex UINT16_MAX
+constexpr uint16_t invalidIndex = UINT16_MAX;

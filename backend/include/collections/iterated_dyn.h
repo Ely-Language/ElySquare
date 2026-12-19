@@ -1,4 +1,14 @@
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <initializer_list>
+#include <iterator>
+#include <memory>
+#include <type_traits>
+#include <utility>
 
 #include "collections/iterated.h"
 
@@ -60,6 +70,7 @@ public:
      */
     dynIter(::std::initializer_list<T> init)
         : dynIter(init.size()) {
+        if (!init.size()) return;
         ::std::copy(init.begin(), init.end(), data_.get());
     }
 
@@ -71,11 +82,13 @@ public:
              typename = ::std::enable_if_t<!::std::is_integral_v<It>>>
     dynIter(It first, It last)
         : dynIter(static_cast<size_type>(::std::distance(first, last))) {
+        if (length_ == 0) return;
         ::std::copy(first, last, data_.get());
     }
 
     dynIter(const dynIter& other)
         : dynIter(other.length_) {
+        if (length_ == 0) return;
         ::std::copy(other.data_.get(), other.data_.get() + other.length_, data_.get());
     }
 
@@ -90,6 +103,7 @@ public:
     }
 
     dynIter& operator=(dynIter&& other) noexcept {
+        if (this == &other) return *this;
         data_    = ::std::move(other.data_);
         length_  = other.length_;
         other.length_ = 0;
@@ -151,9 +165,9 @@ public:
     const_iterator begin()  const noexcept { return data_.get(); }
     const_iterator cbegin() const noexcept { return data_.get(); }
 
-    iterator       end()    noexcept       { return data_.get() + length_; }
-    const_iterator end()    const noexcept { return data_.get() + length_; }
-    const_iterator cend()   const noexcept { return data_.get() + length_; }
+    iterator       end()    noexcept       { return data_ ? data_.get() + length_ : nullptr; }
+    const_iterator end()    const noexcept { return data_ ? data_.get() + length_ : nullptr; }
+    const_iterator cend()   const noexcept { return data_ ? data_.get() + length_ : nullptr; }
 
     reverse_iterator       rbegin()  noexcept
         { return reverse_iterator(end()); }
@@ -240,7 +254,7 @@ bool operator!=(const dynIter<T>& a, const dynIter<T>& b) {
  */
 template<typename T, ::std::size_t N>
 dynIter<T> make_dynIter(const T (&arr)[N]) {
-    return dynIter<T>(arr);
+    return dynIter<T>(arr, arr + N);
 }
 
 /**
@@ -250,7 +264,8 @@ dynIter<T> make_dynIter(const T (&arr)[N]) {
  */
 template<typename T>
 dynIter<T> make_dynIter(const T* ptr, sizeT len) {
-    return dynIter<T>(ptr, len);
+    if (!ptr || len == 0) return dynIter<T>();
+    return dynIter<T>(ptr, ptr + len);
 }
 
 }

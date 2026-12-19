@@ -1,21 +1,25 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
+#include "errors/panic.h"
+#include "allocators/arena.h"
 
-#include "include/meta/meta_arena.h"
+#include "meta/meta_arena.h"
 
 namespace ESLowcode {
 
 MetaArena::MetaArena(sizeT size, bool GC) {
-    ::es::Arena* arena = new ::es::Arena(size, GC);
-    if (!arena) [[unlikely]] { 
+    ::es::Arena* created = new (std::nothrow) ::es::Arena(size, GC);
+    if (!created) [[unlikely]] {
         ::es::raiseble::panic(
             ::es::ErrorCode::OutOfMemory,
             "Failed to create thread-local meta arena for Thread",
-            "ElySquare/lowcode/meta/meta_arena.cpp",
-            __LINE__ - 6
+            __FILE__,
+            __LINE__
         );
     }
 
-    this->arena = arena;
+    this->arena = created;
+    this->lastAllocatedShape = nullptr;
 
     for (sizeT i = 0; i < stuff::NUM_BUCKETS; i++) {
         freeListHead[i] = nullptr;
@@ -27,66 +31,59 @@ MetaArena::~MetaArena() {
 }
 
 void* MetaArena::metalloc(sizeT size, sizeT alignment) noexcept {
-    sizeT actualSize = stuff::alignSize(size);
-    sizeT bucketIdx = stuff::getBucketIndex(actualSize);
+    if (size == 0 || size > (SIZE_MAX - stuff::ALIGN_QUANTUM)) return nullptr;
+    const sizeT actualSize = stuff::alignSize(size);
+    if (actualSize < size) return nullptr; // overflow
+    const sizeT bucketIdx = stuff::getBucketIndex(actualSize);
 
-    
-    // Cached (FreeLists)
-    if (bucketIdx < stuff::NUM_BUCKETS && freeListHead[bucketIdx] != nullptr) {
-#ifdef DEBUG
-        if (alignment > stuff::ALIGN_QUANTUM) [[unlikely]]
-            ::es::raiseble::panic(
-                ::es::ErrorCode::InternalError,
-                "metalloc: alignment > ALIGN_QUANTUM cannot be served from free list",
-                __FILE__, __LINE__
-            );
-#endif
+    // Cached free-list blocks are only suitable for naturally aligned
+    // requests (<= 16 bytes); larger alignments must come from the arena.
+    if (alignment <= stuff::ALIGN_QUANTUM &&
+        bucketIdx < stuff::NUM_BUCKETS &&
+        freeListHead[bucketIdx] != nullptr) {
         FreeList* node = freeListHead[bucketIdx];
         freeListHead[bucketIdx] = node->next;
         return static_cast<void*>(node);
     }
 
-    void* node = arena->alloc(actualSize, alignment);
-    return node;
+    return arena->alloc(actualSize, alignment);
 }
 
 void MetaArena::metarecycle(void* ptr, sizeT size) noexcept {
     if (!ptr) {
 #ifdef DEBUG
         ::es::raiseble::warning(
-            ::es::ErrorCode::DanglingPointerAccess,
-            "Invalid attempt to delete empty ptr in thread meta arena",
-            "ElySquare/lowcode/meta/meta_arena.cpp",
-            __LINE__ - 6
+            ::es::ErrorCode::DanglingPointer,
+            "Invalid attempt to recycle a null pointer in thread meta arena",
+            __FILE__,
+            __LINE__
         );
 #endif
         return;
     }
 
-    sizeT actualSize = stuff::alignSize(size);
-    sizeT bucketIdx = stuff::getBucketIndex(actualSize);
+    if (size > (SIZE_MAX - stuff::ALIGN_QUANTUM)) return;
+    const sizeT actualSize = stuff::alignSize(size);
+    const sizeT bucketIdx = stuff::getBucketIndex(actualSize);
 
     if (bucketIdx >= stuff::NUM_BUCKETS) {
-#ifdef DEBUG
-        ::es::raiseble::warning(
-            ::es::ErrorCode::InternalError,
-            "Block too large for free list, memory not reused",
-            __FILE__, __LINE__
-        );
-#endif
+        // The underlying arena only supports bulk reclamation.
         return;
     }
 
-#ifdef DEBUG
     for (FreeList* n = freeListHead[bucketIdx]; n; n = n->next) {
-        if (n == ptr) [[unlikely]]
+        if (n == ptr) [[unlikely]] {
+#ifdef DEBUG
             ::es::raiseble::panic(
                 ::es::ErrorCode::InternalError,
                 "metarecycle: double free detected",
                 __FILE__, __LINE__
             );
-    }
+#else
+            return; // double free: ignore safely in release builds
 #endif
+        }
+    }
 
     FreeList* node = static_cast<FreeList*>(ptr);
     node->next = freeListHead[bucketIdx];

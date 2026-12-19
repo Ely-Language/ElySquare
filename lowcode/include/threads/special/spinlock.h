@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstdint>
@@ -56,14 +57,16 @@ public:
      * @return true if the lock was acquired; false if another thread holds it.
      */
     bool tryLock() noexcept {
-        for (;;) {
+        for (int attempts = 0; attempts < 100; ++attempts) {
             uint64_t my = ::ESLowcode::atomicLoad(&nextTicket_);
             if (my != ::ESLowcode::atomicLoad(&nowServing_)) return false;
             uint64_t expected = my;
             if (::ESLowcode::atomicCompareExchange(&nextTicket_, &expected, my + 1)) {
                 return true;
             }
+            ::ESLowcode::cpuPause();
         }
+        return false;
     }
 
     /**
@@ -74,14 +77,16 @@ public:
      */
     void unlock() noexcept {
 #ifdef DEBUG
-        if (::ESLowcode::atomicLoad(&nowServing_) == ::ESLowcode::atomicLoad(&nextTicket_)) {
+        uint64_t serving = ::ESLowcode::atomicLoad(&nowServing_);
+        uint64_t next = ::ESLowcode::atomicLoad(&nextTicket_);
+        if (serving == next) {
             ::es::raiseble::panic(
                 ::es::ErrorCode::RuntimeError,
                 "SpinLock::unlock: lock was not acquired",
                 __FILE__,
                 __LINE__
             );
-        }
+    }
 #endif
         ::ESLowcode::atomicFetchAdd(&nowServing_, 1);
     }

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Ex-Boxing — 64-bit value representation with 3-bit type tags.
 // Packs GC pointers, fixnums (61-bit), floats (49-bit mantissa), booleans,
@@ -11,9 +12,10 @@
 #include <cstdint>
 #include <cstring>
 
-#include "backend/include/typing/typing.hpp"
-#include "errors/error_codes.h"
+#include "typing/typing.hpp"
+#ifdef DEBUG
 #include "errors/panic.h"
+#endif
 
 /**
  * @brief Mask for the 3-bit type tag (bits 0–2).
@@ -136,7 +138,7 @@ inline taggedValue boxGCPointer(GCObjectHeader* ptr) {
 #ifdef DEBUG
     if ((addr & TAG_MASK) != 0) {
         ::es::raiseble::warning(
-            ::es::ErrorCode::DanglingPointerAccess,
+            ::es::ErrorCode::DanglingPointer,
             "alignment of GC ptr isn't 8!",
             "ElySquare/lowcode/meta/exbox_core.h",
             __LINE__
@@ -191,7 +193,7 @@ inline flt unboxFlt(taggedValue rawValue) {
 //     if (length > 7) {
 // #ifdef DEBUG
 //         ::es::raiseble::warning(
-//             ::es::ErrorCode::ContainerContainsOther,
+//             ::es::ErrorCode::ContainerMismatch,
 //             "String is too long to be boxed like SSO str",
 //             "ElySquare/lowcode/meta/exbox_core.h",
 //             __LINE__
@@ -290,7 +292,7 @@ inline taggedValue boxForeign(void* rawCPointer) {
     #ifdef DEBUG
     if ((addr & TAG_MASK) != 0) {
         ::es::raiseble::warning(
-            ::es::ErrorCode::DanglingPointerAccess,
+            ::es::ErrorCode::DanglingPointer,
             "alignment of ptr isn't 8!",
             "ElySquare/lowcode/meta/exbox_core.h",
             __LINE__

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstddef>
@@ -7,13 +8,12 @@
 #include <vector>
 
 #include "allocators/page_mgr.h"
-#include "platform/os_mem.h"
-#include "allocators/arena.h"
 #include "errors/panic.h"
 
 #include "typing/typing.hpp"
 
 #include "threads/special/spinlock.h"
+#include "threads/special/stack_handle.h"
 
 namespace emstc {
 
@@ -37,10 +37,7 @@ namespace emstc {
  */
 class StackPool {
 public:
-    struct StackHandle {
-        void* base;
-        sizeT size;
-    };
+    using StackHandle = ::emstc::StackHandle;
 
 private:
     struct FreeNode {

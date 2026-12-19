@@ -1,3 +1,5 @@
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #include "threads/workers/worker_pool.h"
 
 #include <cstddef>
@@ -25,6 +27,10 @@ void workerEntryThunk(void* arg) {
 WorkerPool& WorkerPool::instance() {
     static WorkerPool pool;
     return pool;
+}
+
+WorkerPool::~WorkerPool() {
+    shutdown();
 }
 
 void WorkerPool::init(size_t workerCount) {
@@ -55,6 +61,16 @@ void WorkerPool::init(size_t workerCount) {
         slots_[i].start.fn  = &workerEntryThunk;
         slots_[i].start.arg = w;
         slots_[i].handle    = osCreateThread(&slots_[i].start);
+        if (!::ESLowcode::osThreadIsValid(slots_[i].handle)) {
+            // Join/clean up the workers that did start, then report failure.
+            count_ = i;
+            shutdown();
+            ::es::raiseble::panic(
+                ::es::ErrorCode::RuntimeError,
+                "WorkerPool::init: failed to create OS worker thread",
+                __FILE__, __LINE__
+            );
+        }
     }
 
     count_  = workerCount;

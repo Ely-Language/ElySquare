@@ -1,29 +1,9 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
-#include "include/allocators/tlab.h"
+#include "allocators/tlab.h"
 
 namespace es {
-
-template<typename T, typename... Args>
-T* TLAB::create(Args&&... args) {
-    void* mem = alloc(sizeof(T));
-    if (!mem) [[unlikely]] {
-        ::es::raiseble::panic(
-            ::es::ErrorCode::OutOfMemory,
-            "TLAB::create: allocation failed",
-            "include/allocators/tlab.h",
-            __LINE__ - 6
-        );
-    }
-    return ::new (mem) T(std::forward<Args>(args)...);
-}
-
-template<typename T>
-void TLAB::destroy(T* ptr) noexcept {
-    if (!ptr) return;
-    std::destroy_at(ptr);
-    free(ptr);
-}
 
 namespace {
     constexpr size_t kMaxRegion = size_t(1ULL << stuff::MAX_ORDER);   // 4MB
@@ -62,7 +42,13 @@ void TLAB::growRegionsTable() {
     size_t newCap = _regionCap ? _regionCap * 2 : 4;
     auto* nr = static_cast<Region*>(
         ::operator new(sizeof(Region) * newCap, std::nothrow));
-    if (!nr) return;
+    if (!nr) {
+        ::es::raiseble::panic(
+            ::es::ErrorCode::OutOfMemory,
+            "TLAB: failed to grow region table",
+            __FILE__, __LINE__
+        );
+    }
     if (_regionCount)
         std::memcpy(nr, _regions, sizeof(Region) * _regionCount);
     ::operator delete(_regions);
@@ -71,6 +57,13 @@ void TLAB::growRegionsTable() {
 }
 
 void TLAB::appendRegion(BuddyAllocator* ba) {
+    if (!ba) [[unlikely]] {
+        ::es::raiseble::panic(
+            ::es::ErrorCode::OutOfMemory,
+            "TLAB: failed to create region",
+            __FILE__, __LINE__
+        );
+    }
     if (_regionCount == _regionCap) growRegionsTable();
     _regions[_regionCount++] = Region{ ba, ba->sizeBytes() };
 
@@ -91,7 +84,7 @@ void TLAB::freeAllRegions() noexcept {
 
 void* TLAB::alloc(size_t size) noexcept {
     if (size == 0) return nullptr;
-    if (size + sizeof(::es::BuddyAllocator::BlockHeader) > kMaxRegion) return nullptr;
+    if (size > kMaxRegion - sizeof(::es::BuddyAllocator::BlockHeader)) return nullptr;
 
     // Current region
     if (_current) {
@@ -104,8 +97,11 @@ void* TLAB::alloc(size_t size) noexcept {
         if (void* p = _regions[i].allocator->alloc(size)) return p;
     }
 
-    // new polygon
-    size_t want = ::std::max(size + sizeof(::es::BuddyAllocator::BlockHeader) * 2, _nextRegionSize);
+    // new region
+    size_t want = ::std::max(
+        size + sizeof(::es::BuddyAllocator::BlockHeader) * 2,
+        _nextRegionSize
+    );
     want = ::std::min(want, kMaxRegion);
 
     BuddyAllocator* ba = makeRegion(want);

@@ -1,6 +1,10 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
-#include "include/allocators/buddy.h"
+#include "allocators/buddy.h"
+
+#include <algorithm>
+#include <cstring>
 
 namespace es {
 
@@ -95,7 +99,7 @@ void BuddyAllocator::mergeBlock(uint32_t offset, uint8_t order) {
 
     uint32_t buddyOffset = getBuddyOffset(offset, order);
 
-    const bool IsBuddyInArena = buddyOffset < (pages * ESL_PAGE_SIZE);
+    const bool IsBuddyInArena = buddyOffset < usableSize;
     
     if (IsBuddyInArena) {
         auto* buddy = offsetToPtr(buddyOffset);
@@ -139,17 +143,23 @@ BuddyAllocator::BuddyAllocator(size_t size, bool GC) {
 
     activeBinsBitmap = 0;
 
-    uint8_t startOrder = sizeToOrder((pages * ESL_PAGE_SIZE));
+    // The largest power-of-two region that fits inside the requested size.
+    unsigned order = std::bit_width(pages * ESL_PAGE_SIZE) - 1;
+    order = std::min<unsigned>(order, stuff::MAX_ORDER);
+    order = std::max<unsigned>(order, stuff::MIN_ORDER);
+    const uint8_t startOrder = static_cast<uint8_t>(order);
+    usableSize = size_t(1) << startOrder;
     pushFreeBlock(0, startOrder);
 
     hasGCScanAccess = GC;
 }
 
 [[nodiscard]] void* BuddyAllocator::alloc(size_t size) noexcept {
-    bool weCantPutIt = size + sizeof(BlockHeader) > (1U << stuff::MAX_ORDER);
-    if (size == 0 || weCantPutIt) return nullptr;
-    
+    if (size == 0) return nullptr;
+    if (size > (1U << stuff::MAX_ORDER) - sizeof(BlockHeader)) return nullptr;
+
     uint8_t targetOrder = sizeToOrder(size + sizeof(BlockHeader));
+    if (targetOrder > stuff::MAX_ORDER || targetOrder < stuff::MIN_ORDER) return nullptr;
 
     // looking for a bin
     size_t targetIdx = getIndexByOrder(targetOrder);
@@ -178,7 +188,15 @@ void BuddyAllocator::free(void* ptr) noexcept {
     BlockHeader* header = reinterpret_cast<BlockHeader*>((uint8_t*)ptr - sizeof(BlockHeader));
 
     uint32_t offset = ptrToOffset(header);
-    mergeBlock(offset, header->order);
+    if (offset >= usableSize) return;
+    if (header->is_free) return;                 // double free
+    if (header->order < stuff::MIN_ORDER || header->order > stuff::MAX_ORDER) return;
+    if (offset + (size_t(1) << header->order) > usableSize) return;
+
+    // Mark as free first so that a second free of this block is detected.
+    const uint8_t order = header->order;
+    header->is_free = true;
+    mergeBlock(offset, order);
 
     return;
 }

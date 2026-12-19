@@ -1,10 +1,12 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstdint>
 
 #include "threads/workers/runqueue.h"
 #include "platform/atomics.h"
+#include "threads/workers/worker_pool.h"
 
 namespace es {
 class ThreadContext;
@@ -35,7 +37,7 @@ private:
     RunQueue runqueue;                      ///< Ready threads queued for this worker.
     int32_t budget = 0;                     ///< Remaining reductions in current slice.
 
-    // Park state for futex. 0 = running, 1 = parked.
+    // Park state for futex. 1 = parked, 0 = running.
     uint64_t parkWord = 0;
     // Shutdown flag. 0 = running, 1 = shutdown requested.
     uint64_t shutdown = 0;
@@ -97,7 +99,7 @@ public:
     // lifecycle
 
     bool isShutdown() const noexcept {
-        return ::ESLowcode::atomicLoad((volatile uint64_t*)shutdown) != 0;
+        return ::ESLowcode::atomicLoad(const_cast<uint64_t*>(&shutdown)) != 0;
     }
 
     void requestShutdown() noexcept {
@@ -109,6 +111,6 @@ public:
  * @brief Get the current worker (OS thread) on which this code runs.
  * @return Pointer to the current WorkerContext, or nullptr if not on a worker.
  */
-WorkerContext* getWorker();
+inline WorkerContext* getWorker() { return g_worker; }
 
 }

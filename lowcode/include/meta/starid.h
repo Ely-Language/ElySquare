@@ -1,23 +1,25 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
-// StarID — short-string interning via Arena-Local Atom Registry (ALAR).
-// Long texts (8–512 chars) are interned into compact "*xxxxxx" identifiers
-// that support O(1) equality comparison, stack storage, and use as hash keys.
+// StarID — string interning via the Arena-Local Atom Registry (ALAR).
+// Strings are interned into compact 32-bit atoms that support O(1)
+// equality comparison, stack storage, and use as hash keys.
 
 #pragma once
 
+#include <algorithm>
 #include <cstring>
 #include <cstdint>
 
-#include "backend/include/typing/typing.hpp"
-#include "meta/meta_arena.h"
-#include "threads/context.h"
+#include "typing/typing.hpp"
 
 #ifndef _ES_STARID_MAX_COUNT
 #define _ES_STARID_MAX_COUNT 256U // ~4kb
 #endif
 
 namespace ESLowcode {
+
+class MetaArena;
 
 /**
  * @brief Constants for StarID encoding and GC marking.
@@ -58,7 +60,7 @@ constexpr char starIDCharset[] = "0123456789abcdefghijklmnopqrstuvwxyz";
 inline uint64_t hashString(const char* str, sizeT len) {
     uint64_t hash = 14695981039346656037ULL;
     for (sizeT i = 0; i < len; ++i) {
-        hash ^= static_cast<uint64_t>(str[i]);
+        hash ^= static_cast<uint64_t>(static_cast<unsigned char>(str[i]));
         hash *= 1099511628211ULL;
     }
     return hash;
@@ -69,9 +71,8 @@ inline uint64_t hashString(const char* str, sizeT len) {
 /**
  * @brief Arena-Local Atom Registry — string interning per MetaArena.
  *
- * ALAR maintains a hash table of interned strings. Strings shorter than
- * 8 characters are stored inline (SSO); longer strings are interned and
- * referenced by a compact 32-bit atom (StarID).
+ * ALAR maintains a hash table of interned strings referenced by compact
+ * 32-bit StarID atoms. The table grows automatically when full.
  *
  * Supports GC marking — each entry tracks whether it is alive during
  * the mark phase, and sweepPlaces() collects dead entries.
@@ -132,6 +133,9 @@ private:
     ubyte* idmap;                      ///< Atom-to-index mapping.
     uint createdPlacesCount = 0;       ///< Current number of entries.
 
+    /// Reallocate the internal tables at double capacity.
+    void growPlaces();
+
 public:
     /**
      * @brief Construct a new ALAR.
@@ -142,8 +146,8 @@ public:
 
     /**
      * @brief Destroy the ALAR.
-     */
-    ~ALAR() = default;
+      */
+    ~ALAR();
 
     /**
      * @brief Convert a numeric index to a StarID atom.
@@ -273,30 +277,36 @@ inline atom charToAtom(const char* text) {
  * @param bufferSize Size of the destination buffer (default: 8).
  */
 inline void atomToBufferChar(atom a, char* outBuffer, sizeT bufferSize = 8) {
+    if (!outBuffer || bufferSize == 0) return;
     if (a == brokenAtom) [[unlikely]] {
+        outBuffer[0] = '\0';
         return;
     }
+
+    char encoded[8] = {};
     if ((a & stuff::stringFlags::STARID_STAR_MASK) != 0) {
         uint num = static_cast<uint>(a & stuff::stringFlags::STARID_INDEX_MASK);
 
-        outBuffer[0] = '*';
-        outBuffer[7] = '\0';
+        encoded[0] = '*';
+        encoded[7] = '\0';
 
         ubyte idx = 6;
         atom n = num;
-
         do {
-            outBuffer[idx--] = stuff::starIDCharset[n % 36];
+            encoded[idx--] = stuff::starIDCharset[n % 36];
             n /= 36;
         } while (n > 0 && idx > 0);
-
         while (idx > 0) {
-            outBuffer[idx--] = '0';
+            encoded[idx--] = '0';
         }
     } else {
-        ::std::memcpy(outBuffer, &a, std::min(size_t(4), bufferSize - 1));
-        outBuffer[4] = '\0';
+        ::std::memcpy(encoded, &a, 4);
+        encoded[4] = '\0';
     }
+
+    const sizeT copyLen = std::min(bufferSize - 1, sizeT(7));
+    ::std::memcpy(outBuffer, encoded, copyLen);
+    outBuffer[copyLen] = '\0';
 }
 
 /**

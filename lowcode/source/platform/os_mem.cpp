@@ -1,6 +1,7 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
-#include "include/platform/os_mem.h"
+#include "platform/os_mem.h"
 
 namespace ESLowcode {
 

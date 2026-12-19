@@ -1,6 +1,24 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
-#include "include/errors/panic.h"
+#include "errors/panic.h"
+#include <cstdlib>
+#include <iostream>
+#include <cstdio>
+#if defined(_WIN32) || defined(_WIN64)
+#ifndef byte
+#define byte es_windows_byte
+#define ESL_RESTORE_BYTE_MACRO
+#endif
+#include <windows.h>
+#ifdef ESL_RESTORE_BYTE_MACRO
+#undef byte
+#undef ESL_RESTORE_BYTE_MACRO
+#endif
+#else
+#include <execinfo.h>
+#include <unistd.h>
+#endif
 
 constexpr int MAX_FRAMES = 64;
 
@@ -12,11 +30,11 @@ namespace es {
     switch (code) {
         case ErrorCode::Success: numcode = 0; break;
         case ErrorCode::OutOfMemory: numcode = 1; break;
-        case ErrorCode::DanglingPointerAccess: numcode = 2; break;
+        case ErrorCode::DanglingPointer: numcode = 2; break;
         case ErrorCode::TypeNotRegistered: numcode = 3; break;
         case ErrorCode::MailboxKeyNotFound: numcode = 4; break;
         case ErrorCode::SafepointTimeout: numcode = 5; break;
-        case ErrorCode::ContainerContainsOther: numcode = 6; break;
+        case ErrorCode::ContainerMismatch: numcode = 6; break;
         case ErrorCode::InternalError: numcode = 7; break;
         case ErrorCode::RuntimeError: numcode = 8; break;
         default: numcode = -1; break;
@@ -54,11 +72,11 @@ void raiseWarning(ErrorCode code, const char* message, const char* file, int lin
     switch (code) {
         case ErrorCode::Success: numcode = 0; break;
         case ErrorCode::OutOfMemory: numcode = 1; break;
-        case ErrorCode::DanglingPointerAccess: numcode = 2; break;
+        case ErrorCode::DanglingPointer: numcode = 2; break;
         case ErrorCode::TypeNotRegistered: numcode = 3; break;
         case ErrorCode::MailboxKeyNotFound: numcode = 4; break;
         case ErrorCode::SafepointTimeout: numcode = 5; break;
-        case ErrorCode::ContainerContainsOther: numcode = 6; break;
+        case ErrorCode::ContainerMismatch: numcode = 6; break;
         case ErrorCode::InternalError: numcode = 7; break;
         case ErrorCode::RuntimeError: numcode = 8; break;
         default: numcode = -1; break;

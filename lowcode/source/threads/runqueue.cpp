@@ -1,3 +1,5 @@
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #include "threads/workers/runqueue.h"
 #include "threads/context.h"
 

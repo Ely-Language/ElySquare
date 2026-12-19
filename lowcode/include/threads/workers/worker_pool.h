@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstddef>
@@ -20,7 +21,10 @@ class WorkerContext;
 class WorkerPool {
 private:
     WorkerPool() = default;
-    WorkerPool(const WorkerPool&)            = delete;
+    public:
+    ~WorkerPool();
+private:
+    
     WorkerPool& operator=(const WorkerPool&) = delete;
 
     struct WorkerSlot {
@@ -56,8 +60,6 @@ public:
 
 /// Thread-local current worker (nullptr outside workers).
 extern thread_local WorkerContext* g_worker;
-
-WorkerContext* getWorker();
 
 /// Runs on each native thread; returns only on shutdown.
 void workerLoop(WorkerContext* self);

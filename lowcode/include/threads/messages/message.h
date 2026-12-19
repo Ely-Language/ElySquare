@@ -1,43 +1,41 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
-
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+
+#include "errors/errors.h"
+#include "typing/typing.hpp"
 
 namespace es {
 
 class ThreadContext;
+struct ReplySlot;
 
 enum class MessageTag : uint32_t {
     Sentinel = 0,
     Int      = 1,
     Double   = 2,
     Str      = 3,
+    Error    = 4,
+    Object   = 5,
 };
 
-/// Inline capacity for Str payloads in v1.
-static constexpr size_t MESSAGE_INLINE_STR = 32;
+static constexpr sizeT MESSAGE_INLINE_STR = 32;
 
-/**
- * @brief A value message passed between Ely Threads.
- *
- * v1 supports Sentinel, Int, Double, and short Str (inline <= 32 bytes).
- * Larger values / structs arrive with codegen + Shape-aware deepCopy.
- *
- * This is a POD-like struct; it is deep-copied at enqueue time by Mailbox
- * (Str content is copied into the inline buffer; no pointers escape).
- */
 struct Message {
     MessageTag tag = MessageTag::Sentinel;
 
     union {
-        int64_t i;
-        double  d;
+        int64_t     i;
+        double      d;
+        const Error* err;
+        void*       obj;
     };
 
     uint32_t strLen = 0;
-    char     strData[MESSAGE_INLINE_STR] = {};
-
+    char     strData[MESSAGE_INLINE_STR + 1] = {};   // +1 for '\0'
     struct ReplySlot* replyTo = nullptr;
 
     Message() : tag(MessageTag::Sentinel), i(0) {}
@@ -54,26 +52,32 @@ struct Message {
     static Message makeStr(const char* p, size_t len) {
         Message m;
         m.tag = MessageTag::Str;
-        if (len > MESSAGE_INLINE_STR) len = MESSAGE_INLINE_STR; // v1 clamp
+        if (len > MESSAGE_INLINE_STR) len = MESSAGE_INLINE_STR;
         m.strLen = static_cast<uint32_t>(len);
-        if (len > 0) {
-            for (size_t k = 0; k < len; ++k) m.strData[k] = p[k];
+        if (len > 0 && p) {
+            for (sizeT k = 0; k < len; ++k) m.strData[k] = p[k];
         }
         m.strData[len] = '\0';
         return m;
     }
+    static Message makeError(const Error* e) {
+        Message m;
+        m.tag = MessageTag::Error;
+        m.err = e ? e : &UnknownError;
+        return m;
+    }
+    /**
+     * Create an Object message. The object is deep-copied immediately.
+     * @param obj Pointer to user data of a GC object (with header).
+     * @return Message with tag=Object and obj pointing to the copied object.
+     */
+    static Message makeObject(void* obj);
 };
 
-/**
- * @brief Reply carrier for synchronous call().
- *
- * Lives on the caller's stack; survives context switch because the
- * caller's stack is preserved.
- */
 struct ReplySlot {
-    Message        reply;
-    ThreadContext* owner = nullptr;
-    uint64_t       ready = 0;   // 0 = pending, 1 = reply written
+    Message         reply;
+    ThreadContext*  owner = nullptr;
+    std::atomic<uint64_t> ready{0};
 };
 
 } // namespace es

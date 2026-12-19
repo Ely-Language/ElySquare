@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // ElySquare Low-level OS part
 // ===========================
@@ -8,8 +9,8 @@
     #ifndef ESL_OS_WINDOWS
     #define ESL_OS_WINDOWS
     #endif
-#else
-    #ifdef ESL_OS_LINUX
+#elif defined(__linux__)
+    #ifndef ESL_OS_LINUX
     #define ESL_OS_LINUX
     #endif
 #endif

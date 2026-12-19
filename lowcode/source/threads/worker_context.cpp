@@ -1,3 +1,5 @@
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #include "threads/workers/worker_context.h"
 #include "threads/context.h"
 #include "platform/futex.h"
@@ -6,17 +8,16 @@ namespace emstc {
 
 void WorkerContext::park() {
     for (;;) {
-        if (!runqueue.empty()) return;
+        if (!runqueue.empty() || isShutdown()) return;
 
-        // Try to transition 0 -> 1 (running -> parked).
+        // Transition 0 -> 1 (running -> parked).
         uint64_t expected = 0;
         if (!::ESLowcode::atomicCompareExchange(&parkWord, &expected, 1)) {
             continue;
         }
 
-        // We set parkWord_ = 1. Re-check runqueue in case a waker pushed
-        // before seeing parkWord_ == 1 (missed-wakeup prevention).
-        if (!runqueue.empty()) {
+        // Re-check after publishing the parked state to avoid a missed wakeup.
+        if (!runqueue.empty() || isShutdown()) {
             uint64_t exp1 = 1;
             ::ESLowcode::atomicCompareExchange(&parkWord, &exp1, 0);
             return;

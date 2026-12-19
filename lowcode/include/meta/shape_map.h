@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Shape map — dynamic object shape system with transition tables.
 // Each object carries a Shape pointer that describes its layout (property
@@ -11,9 +12,10 @@
 #include <cstdint>
 #include <new>
 
-#include "backend/include/typing/typing.hpp"
+#include "typing/typing.hpp"
 #include "meta/exbox_core.h"
 #include "meta/meta_arena.h"
+#include "errors/panic.h"
 
 namespace ESLowcode {
 
@@ -52,7 +54,7 @@ const uint16_t IS_SETTER = 0x08; // ...1000 = 8
 namespace shapeFlags {
 
 /** Mask covering all valid shape flag bits (bits 0-3). */
-const uint16_t MASK = 0x15;              // ...1111 = 15
+const uint16_t MASK = 0x0F;              // ...1111 = 15
 
 /** Shape is marked reachable during the GC mark phase. */
 const uint16_t IS_MARKED_ALIVE = 0x01;   // ...0001 = 1
@@ -618,7 +620,7 @@ inline uint16_t getShapeChainDepth(Shape* shape) {
  * values 0–4095). The lower 4 bits hold stuff::shapeFlags constants.
  * This mask isolates the raw 12-bit value before shifting.
  */
-#define SHAPE_EPOCH_RAW_MASK 0x4095 // 0000111111111111
+#define SHAPE_EPOCH_RAW_MASK 0x0FFF // 12 low bits
 
 /**
  * @brief Retrieves the 12-bit epoch value from a Shape's flags.
@@ -667,9 +669,11 @@ inline void setShapeEpoche(
 
     int12ValueOfEpoche &= SHAPE_EPOCH_RAW_MASK;
 
-    int12ValueOfEpoche << 4;
-
-    shape->shapeFlags |= int12ValueOfEpoche;
+    // Clear the old epoch while preserving the low flag bits.
+    shape->shapeFlags = static_cast<uint16_t>(
+        (shape->shapeFlags & 0x000Fu) |
+        static_cast<uint16_t>((int12ValueOfEpoche & SHAPE_EPOCH_RAW_MASK) << 4)
+    );
     return;
 }
 
@@ -702,8 +706,9 @@ inline Shape* formShape(
     Shape* parentShape = nullptr
 ) {
     if (!arena) [[unlikely]] return nullptr;
+    if (propCount > UINT16_MAX) return nullptr;
 
-    Shape* newShape = static_cast<Shape*>(arena->metalloc(sizeof(Shape)));
+    Shape* newShape = static_cast<Shape*>(arena->metalloc(sizeof(Shape), alignof(Shape)));
     if (!newShape) [[unlikely]] return nullptr;
 
     newShape->parentShape = parentShape;
@@ -729,7 +734,8 @@ inline Shape* formShape(
         sizeT propArrayBytes = propCount * sizeof(PropertyDescriptor);
         newShape->propArray = static_cast<PropertyDescriptor*>(arena->metalloc(propArrayBytes));
         if (!newShape->propArray) [[unlikely]] {
-            return nullptr; 
+            arena->metarecycle(newShape, sizeof(Shape));
+            return nullptr;
         }
 
         for (sizeT i = 0; i < propCount; ++i) {

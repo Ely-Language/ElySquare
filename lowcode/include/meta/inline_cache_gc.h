@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Inline cache with speculative guard (PIC/SIC) and GC integration.
 // Provides macro-based fast paths for field access, method dispatch,
@@ -63,7 +64,7 @@ namespace ESLowcode {
     pic.expectedVersion = currentVersion; \
     pic.offset = ::ESLowcode::findPropertyOffset(currentShape, fieldAtom); \
     \
-    if (pic.offset == ::ESLowcode::invalidIndex) [[unlikely]] { \
+    if (pic.offset == ::invalidIndex) [[unlikely]] { \
         ::es::raiseble::panic( \
             ::es::ErrorCode::RuntimeError, \
             "Field not found in dict during PIC lookup", \
@@ -167,5 +168,6 @@ typedef void* MethodFnPtr;
     } \
     \
     last_ptr = current_ptr; \
-    return cached_atom = getThread().getALAR().staridize(const_cast<char*>(current_ptr), text_len); \
+    return cached_atom = ::es::getThread()->getALAR()->staridize( \
+        const_cast<char*>(current_ptr), text_len); \
 }())

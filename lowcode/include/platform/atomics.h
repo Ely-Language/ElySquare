@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Atomic operations — cross-platform wrappers for compare-and-swap,
 // fetch-and-add, load/store, memory fences, and CPU pause instructions.
@@ -37,7 +38,7 @@ inline bool atomicCompareExchange(
             static_cast<__int64>(desired),
             static_cast<__int64>(*expected)
         )
-    )
+    );
     if (initial == *expected) {
         return true;
     } else {
@@ -137,7 +138,7 @@ inline void atomicStore(volatile uint64_t* dst, uint64_t value) {
 // CPU pause 
 inline void cpuPause() {
 #if defined(ESL_COMPILER_MSVC) && (defined(_M_X64) || defined(_M_IX86))
-    __mm_pause();
+    _mm_pause();
 #elif defined(ESL_COMPILER_GCC_CLANG) && (defined(__x86_64__) || defined(__i386__))
     __builtin_ia32_pause();
 #elif defined(ESL_COMPILER_GCC_CLANG) && defined(__aarch64__)

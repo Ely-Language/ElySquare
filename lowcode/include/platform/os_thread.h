@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstddef>
@@ -11,7 +12,20 @@
   #ifndef NOMINMAX
   #define NOMINMAX
   #endif
+  #ifndef _WINDOWS_
+  #ifndef byte
+  #define byte es_windows_byte
+  #define ESL_RESTORE_BYTE_MACRO
+  #endif
+  #define ESL_WINDOWS_BYTE_RENAMED
   #include <windows.h>
+  #ifdef ESL_RESTORE_BYTE_MACRO
+  #undef byte
+  #undef ESL_RESTORE_BYTE_MACRO
+  #endif
+  #else
+  #include <windows.h>
+  #endif
 #else
   #include <pthread.h>
   #include <unistd.h>
@@ -77,10 +91,22 @@ inline OsThreadHandle osCreateThread(OsThreadStart* start) {
  */
 inline void osJoinThread(OsThreadHandle h) {
 #if defined(_WIN32)
+    if (!h) return;
     WaitForSingleObject(h, INFINITE);
     CloseHandle(h);
 #else
     pthread_join(h, nullptr);
+#endif
+}
+
+/**
+ * @brief Check whether a thread handle returned by osCreateThread() is valid.
+ */
+inline bool osThreadIsValid(OsThreadHandle h) {
+#if defined(_WIN32)
+    return h != nullptr;
+#else
+    return !pthread_equal(h, pthread_t{});
 #endif
 }
 

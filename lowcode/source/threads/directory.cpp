@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #include "threads/directory.h"
 
 #include <cstring>
@@ -201,4 +202,4 @@ void Directory::unregisterThread(::str id) {
     return e->thread;
 }
 
-} // namespace es
+} // namespace emstc

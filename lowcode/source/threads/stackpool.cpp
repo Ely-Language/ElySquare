@@ -1,4 +1,8 @@
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #include "threads/special/stackpool.h"
+#include "platform/os_mem.h"
+#include "errors/errors.h"
 
 namespace emstc {
 
@@ -40,9 +44,13 @@ StackPool::Region* StackPool::allocateRegionLocked() {
     );
 
     Region* r = reinterpret_cast<Region*>(raw);
+    r->base = raw;
     r->pages = totalPages;
+    r->freeList = nullptr;
+    r->freeCount = 0;
     r->next = _regions;
-    _regions->prev = r;
+    r->prev = nullptr;
+    if (_regions) _regions->prev = r;
     _regions = r;
     _currentRegion = r;
 
@@ -51,8 +59,8 @@ StackPool::Region* StackPool::allocateRegionLocked() {
     const size_t blockBytes = _blockPages * PAGE_SIZE;
 
     for (sizeT i = 0; i < _blocksPerRegion; i++) {
-        auto blockBaseAddr = *blocksBase * i * blockBytes;
-        void* blockBase = (void*)blockBaseAddr;
+        char* blockBaseAddr = blocksBase + i * blockBytes;
+        void* blockBase = static_cast<void*>(blockBaseAddr);
 
         mprotectGuard(blockBase);
 
@@ -60,7 +68,8 @@ StackPool::Region* StackPool::allocateRegionLocked() {
 
         n->next = _currentRegion->freeList;
         _currentRegion->freeList = n;
-        _currentRegion->freeCount = _blocksPerRegion;
+        _currentRegion->freeCount++;
+        _freeCount++;
     }
 
     _regionsCount++;
@@ -110,11 +119,13 @@ void StackPool::freeRegionLocked(Region* r) noexcept {
 
     if (r->next) r->next->prev = r->prev;
 
-    _regionsCount++;
+    _regionsCount--;
 
+    const sizeT freedCount = r->freeCount;
+    const sizeT pages = r->pages;
     if (_currentRegion == r) _currentRegion = _regions;
-
-    ::es::ESPageManager.releasePageChunk(r, r->pages);
+    ::es::ESPageManager.releasePageChunk(r, pages);
+    _freeCount -= freedCount;
 }
 
 bool StackPool::isValid(StackPool::StackHandle h) const noexcept {
@@ -142,9 +153,12 @@ StackPool::StackHandle StackPool::acquire() {
 void StackPool::release(StackPool::StackHandle h) {
     ::es::SpinGuard g(mu);
     Region* r = findRegion(h);
-    if (!r) return;
+    if (!r) doraise(::InvalidTypeCastError,);
 
     FreeNode* n = freeNodeOf(h.base, GUARD_PAGES * PAGE_SIZE);
+    for (FreeNode* p = r->freeList; p; p = p->next) {
+        if (p == n) return; // double release
+    }
     n->next = r->freeList;
     r->freeList = n;
     r->freeCount++;
@@ -172,7 +186,7 @@ StackPool::StackHandle StackPool::popFromRegion(Region* r) {
 
     r->freeCount--;
     _freeCount--;
-    _acquired--;
+    _acquired++;
 
     void* blockBase = reinterpret_cast<char*>(n) - GUARD_PAGES * PAGE_SIZE;
 
@@ -204,8 +218,29 @@ size_t StackPool::regionCount() const noexcept {
 }
 
 StackPool& getStackPool() {
-    static StackPool pool;
-    return pool;
+    static StackPool* pool = new StackPool();
+    return *pool;
+}
+
+void StackPool::shutdown() {
+    ::es::SpinGuard g(mu);
+    if (_acquired > 0) {
+        ::es::raiseble::panic(
+            ::es::ErrorCode::RuntimeError,
+            "StackPool::shutdown: there are still acquired stacks",
+            __FILE__, __LINE__
+        );
+    }
+    Region* r = _regions;
+    while (r) {
+        Region* next = r->next;
+        ::es::ESPageManager.releasePageChunk(r, r->pages);
+        r = next;
+    }
+    _regions = nullptr;
+    _currentRegion = nullptr;
+    _freeCount = 0;
+    _regionsCount = 0;
 }
 
 }

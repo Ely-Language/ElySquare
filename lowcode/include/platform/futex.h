@@ -1,14 +1,29 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #if defined(_WIN32) || defined(_WIN64)
     #ifndef ESL_OS_WINDOWS
     #define ESL_OS_WINDOWS
     #endif
+    #ifndef _WINDOWS_
+    #ifndef byte
+    #define byte es_windows_byte
+    #define ESL_RESTORE_BYTE_MACRO
+    #endif
+    #define ESL_WINDOWS_BYTE_RENAMED
     #include <windows.h>
     #include <synchapi.h>
+    #ifdef ESL_RESTORE_BYTE_MACRO
+    #undef byte
+    #undef ESL_RESTORE_BYTE_MACRO
+    #endif
+    #else
+    #include <windows.h>
+    #include <synchapi.h>
+    #endif
 #else
-    #ifdef ESL_OS_LINUX
+    #ifndef ESL_OS_WINDOWS
     #define ESL_OS_LINUX
     #endif
     #include <linux/futex.h>
@@ -30,7 +45,7 @@ namespace ESLowcode {
  * @param addr     Pointer to a 32-bit atomic word.
  * @param expected Expected value; if *addr differs, does not sleep.
  */
-void futexWait32(uint32_t* addr, uint32_t expected) {
+inline void futexWait32(uint32_t* addr, uint32_t expected) {
 #ifdef ESL_OS_WINDOWS
     WaitOnAddress(addr, &expected, sizeof(uint32_t), INFINITE);
 #endif
@@ -42,7 +57,7 @@ void futexWait32(uint32_t* addr, uint32_t expected) {
 /**
  * @brief Wakes one thread currently waiting on addr (if any).
  */
-void futexWakeOne32(uint32_t* addr) {
+inline void futexWakeOne32(uint32_t* addr) {
 #ifdef ESL_OS_WINDOWS
     WakeByAddressSingle(addr);
 #endif
@@ -54,7 +69,7 @@ void futexWakeOne32(uint32_t* addr) {
 /**
  * @brief Wakes all threads currently waiting on addr (if any).
  */
-void futexWakeAll32(uint32_t* addr) {
+inline void futexWakeAll32(uint32_t* addr) {
 #ifdef ESL_OS_WINDOWS
     WakeByAddressAll(addr);    
 #endif
@@ -63,4 +78,4 @@ void futexWakeAll32(uint32_t* addr) {
 #endif
 }
 
-} // namespace es
+} // namespace ESLowcode

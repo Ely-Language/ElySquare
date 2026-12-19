@@ -1,13 +1,10 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
-#include <iostream>
-#include <memory>
-#include <source_location>
-
+#include "errors/error_fwd.h"
 #include "errors/error_codes.h"
 #include "errors/panic.h"
-#include "threads/context.h"
 
 /**
  * @brief Base structure for all runtime errors in the Ely runtime.
@@ -26,7 +23,13 @@ typedef struct Error {
  * @brief Type alias for error pointers. 
  * Using a pointer ensures zero-copy semantics and allows comparison by address.
  */
-using error = const Error*;
+
+namespace es {
+class ThreadContext;
+ThreadContext* getThread();
+/// Set the current thread's last error (no-op outside a runtime thread).
+void setLastError(error);
+}
 
 // ============================================================================
 // 0 - Success
@@ -316,7 +319,7 @@ inline constexpr Error UnexpectedError{1000, "Unexpected error, wow, it's most u
  */
 #define doraise(err, value) \
     do { \
-        ::es::getThread()->setLastError(&err); \
+        ::es::setLastError(&err); \
         return value; \
     } while(0)
 
@@ -328,12 +331,7 @@ inline constexpr Error UnexpectedError{1000, "Unexpected error, wow, it's most u
  * @note Calling this function resets the thread's error state to Success.
  *       It should be called immediately after a function that might fail.
  */
-inline error except() {
-    auto t = ::es::getThread();
-    error e = t->getLastError();
-    t->setLastError(&Success);
-    return e;
-}
+error except();
 
 /**
  * @brief Retrieves an error object by its numeric ID.

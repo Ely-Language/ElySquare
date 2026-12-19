@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Block (Pool) allocator — fixed-size block allocation with free-list.
 // Each allocator manages a single block size; allocations are O(1) via

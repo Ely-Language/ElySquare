@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Error codes — enumerated error identifiers used throughout ElySquare.
 // Each code maps to a specific failure category for structured error handling.

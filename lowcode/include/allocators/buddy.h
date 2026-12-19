@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Buddy allocator — hierarchical power-of-two memory allocator.
 #pragma once
@@ -12,11 +13,12 @@
 #include <utility>
 
 #include "allocators/page_mgr.h"
-#include "allocators/tlab.h"
 #include "errors/error_codes.h"
 #include "errors/panic.h"
 
 namespace es {
+
+class TLAB;
 
 /**
  * @brief Constants for the buddy allocator's order range and bin layout.
@@ -65,6 +67,7 @@ private:
 
     void* base;                        ///< Start address of the entire pool.
     size_t pages;                      ///< Pool size in pages.
+    size_t usableSize;                ///< Usable power-of-two block region size.
     uint32_t bins[::es::stuff::BIN_COUNT]; ///< Head offsets for each bin's free list.
     uint32_t activeBinsBitmap;         ///< Bitmap of bins that currently have free blocks.
 

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <algorithm>
@@ -92,7 +93,17 @@ public:
      * @throws Propagates exceptions from T's constructor.
      */
     template<typename T, typename... Args>
-    [[nodiscard]] T* create(Args&&... args);
+    [[nodiscard]] T* create(Args&&... args) {
+        void* mem = alloc(sizeof(T));
+        if (!mem) [[unlikely]] {
+            ::es::raiseble::panic(
+                ::es::ErrorCode::OutOfMemory,
+                "TLAB::create: allocation failed",
+                __FILE__, __LINE__
+            );
+        }
+        return ::new (mem) T(::std::forward<Args>(args)...);
+    }
 
     /**
      * @brief Destroy and free an object.
@@ -104,7 +115,11 @@ public:
      * @param ptr Pointer to the object to destroy.
      */
     template<typename T>
-    void destroy(T* ptr) noexcept;
+    void destroy(T* ptr) noexcept {
+        if (!ptr) return;
+        ::std::destroy_at(ptr);
+        free(ptr);
+    }
 
     /**
      * @brief Return the number of regions currently managed.
@@ -119,14 +134,18 @@ private:
     struct Region {
         BuddyAllocator* allocator; ///< Underlying buddy allocator.
         size_t size;               ///< Region size in bytes (== allocator->sizeBytes()).
+        struct ObjEntry { void* start; uint32_t size; };
+        ObjEntry* objects = nullptr;
+        uint32_t objCount = 0;
+        uint32_t objCap = 0;
     };
 
-    Region*         _regions;          ///< Array of region descriptors.
-    size_t          _regionCount;      ///< Number of regions currently allocated.
-    size_t          _regionCap;        ///< Capacity of the _regions array.
-    BuddyAllocator* _current;          ///< Currently allocating from this region.
-    size_t          _initialSize;      ///< Initial region size passed to constructor.
-    size_t          _nextRegionSize;   ///< Size for the next appended region (may grow).
+    Region*         _regions = nullptr;       ///< Array of region descriptors.
+    size_t          _regionCount = 0;         ///< Number of regions currently allocated.
+    size_t          _regionCap = 0;           ///< Capacity of the _regions array.
+    BuddyAllocator* _current = nullptr;       ///< Currently allocating from this region.
+    size_t          _initialSize = 0;         ///< Initial region size passed to constructor.
+    size_t          _nextRegionSize = 0;      ///< Size for the next appended region (may grow).
 
     /**
      * @brief Double the capacity of the _regions array.
@@ -150,6 +169,7 @@ private:
      * @return Pointer to the newly created BuddyAllocator.
      */
     static BuddyAllocator* makeRegion(size_t bytes);
+
 };
 
 

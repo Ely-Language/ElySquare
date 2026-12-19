@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Chebishh
 
 // Arena Allocator — bump-pointer allocator with chunked expansion.
 // Allocates are fast (single pointer increment); deallocation is bulk-only
@@ -58,6 +59,10 @@ private:
 
             capacity = pages * ESL_PAGE_SIZE;
             data = static_cast<std::byte*>(::es::ESPageManager.requestPageChunk(pages));
+            if (!data) {
+                capacity = 0;
+                pages = 0;
+            }
         }
 
         /**
@@ -181,7 +186,8 @@ public:
      */
     template<typename T>
     [[nodiscard]] T* allocof(size_t count = 1) noexcept {
-        return static_cast<T*>(alloc(sizeof(T), alignof(T)));
+        if (count == 0 || count > SIZE_MAX / sizeof(T)) return nullptr;
+        return static_cast<T*>(alloc(sizeof(T) * count, alignof(T)));
     }
 };
 

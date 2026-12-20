@@ -1,8 +1,9 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include "allocators/tlab.h"
 #include "gc/gc.h"
 #include "gc/object_header.h"
+#include "gc/ops.h"
 #include "threads/context.h"
 
 #include <chrono>
@@ -224,20 +225,51 @@ void GC::markObject(void* obj) {
 
         for (sizeT i = 0; i < info->fieldCount; ++i) {
             const FieldDescriptor& fd = info->fields[i];
-            if (fd.type == TypeKind::Primitive) continue;
+            // Primitive/Custom fields do not hold GC-traced pointers.  Custom
+            // (e.g. ForeignObject/native resources) is owned by native
+            // anti-leak tracing in Elica, not by GC.
+            if (fd.type == TypeKind::Primitive || fd.type == TypeKind::Custom) continue;
             if (fd.offset + sizeof(void*) > info->size) continue;
 
-            const void* fieldValue = *reinterpret_cast<const void* const*>(
-                static_cast<const char*>(current) + fd.offset
-            );
+            const char* fieldAddr = static_cast<const char*>(current) + fd.offset;
+            if (fd.type == TypeKind::Array || fd.type == TypeKind::Dict) {
+                // Collections are stored by value.  Their first member is a
+                // GCCollectionHooks* installed by arr<T>/dict<T>; the hook
+                // knows the element type and traces it precisely.
+                const GCCollectionHooks* hooks =
+                    *reinterpret_cast<const GCCollectionHooks* const*>(fieldAddr);
+                if (hooks && hooks->trace) hooks->trace(fieldAddr);
+                continue;
+            }
+
+            const void* fieldValue = *reinterpret_cast<const void* const*>(fieldAddr);
             if (fieldValue) stack.push_back(const_cast<void*>(fieldValue));
         }
     }
 }
 
 void GC::markField(const void* fieldValue, const FieldDescriptor& fd) {
-    if (!fieldValue || fd.type == TypeKind::Primitive) return;
+    if (!fieldValue || fd.type == TypeKind::Primitive ||
+        fd.type == TypeKind::Custom)
+        return;
+    if (fd.type == TypeKind::Array || fd.type == TypeKind::Dict) {
+        const GCCollectionHooks* hooks =
+            *reinterpret_cast<const GCCollectionHooks* const*>(fieldValue);
+        if (hooks && hooks->trace) hooks->trace(fieldValue);
+        return;
+    }
     markObject(const_cast<void*>(fieldValue));
+}
+
+void GC::markExternal(void* obj) {
+    markObject(obj);
+}
+
+void gcMarkPointerSlot(const void* slot) {
+    if (!slot) return;
+    void* obj = *reinterpret_cast<void* const*>(slot);
+    if (!obj) return;
+    ::es::getGC().markExternal(obj);
 }
 
 void GC::youngGenMarkPhase() {

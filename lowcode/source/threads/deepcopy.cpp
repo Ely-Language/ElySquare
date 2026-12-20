@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include <cstring>
 
@@ -19,9 +19,14 @@ bool freezeField(const void* fieldValue, const FieldDescriptor& fd, DeepCopyCont
         case TypeKind::Custom:
             doraise(NotSerializableError, false);
 
-        case TypeKind::GCObject:
         case TypeKind::Array:
         case TypeKind::Dict:
+            // Inline collections are values; the current frozen wire format
+            // has no collection descriptor.  Reject instead of treating the
+            // container's first word (GCCollectionHooks*) as an object.
+            doraise(NotSerializableError, false);
+
+        case TypeKind::GCObject:
             if (fieldValue) {
                 return freezeWalk(fieldValue, ctx);
             }
@@ -105,6 +110,8 @@ void* cookWalk(const void* obj, DeepCopyContext& ctx) {
 
         if (fd.type == TypeKind::Primitive) {
             std::memcpy(dstField, srcField, fd.fieldSize);
+        } else if (fd.type == TypeKind::Array || fd.type == TypeKind::Dict) {
+            doraise(NotSerializableError, nullptr);
         } else {
             const void* srcPtr = *reinterpret_cast<const void* const*>(srcField);
             void* cookedPtr = cookWalk(srcPtr, ctx);

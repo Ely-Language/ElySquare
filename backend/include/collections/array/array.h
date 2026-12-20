@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 #include <cstddef>
@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include "typing/typing.hpp"
 #include "errors/panic.h"
+#include "gc/ops.h"
 #include "collections/array/array_fwd.h"
 
 namespace es {
@@ -56,7 +57,14 @@ namespace es {
  */
 template<typename T, sizeT chunkSize>
 class arr {
+public:
+    /// GC hook: trace raw GC-pointer elements stored by value in this array.
+    static void gcTrace(const void* obj);
+
 private:
+    /// First member by contract: GC reads this hook for TypeKind::Array fields.
+    inline static const ::es::GCCollectionHooks gcHooks_{&arr::gcTrace};
+    const ::es::GCCollectionHooks* gcHook_ = &gcHooks_;
     T** chunks = nullptr;           ///< Array of pointers to memory chunks
     sizeT chunkCapacity = 0;        ///< Number of allocated chunk slots
     sizeT capacity = 0;             ///< Total element capacity (chunkCapacity * chunkSize)
@@ -512,6 +520,25 @@ public:
         chunkCapacity = 0;
         capacity = 0;
         _length = 0;
+    }
+};
+
+template<typename T, sizeT chunkSize>
+void arr<T, chunkSize>::gcTrace(const void* obj) {
+    const auto* self = static_cast<const arr*>(obj);
+    if (!self->chunks) return;
+    for (sizeT i = 0; i < self->_length; ++i) {
+        const sizeT ci = i / chunkSize;
+        const sizeT off = i % chunkSize;
+        if (ci >= self->chunkCapacity || !self->chunks[ci]) continue;
+        ::es::GCCollectionElement<std::remove_cv_t<T>>::trace(self->chunks[ci][off]);
+    }
+}
+
+template<typename T, sizeT chunkSize>
+struct GCCollectionElement<arr<T, chunkSize>> {
+    static void trace(const arr<T, chunkSize>& v) {
+        arr<T, chunkSize>::gcTrace(&v);
     }
 };
 

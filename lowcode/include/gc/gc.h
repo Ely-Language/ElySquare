@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
@@ -123,6 +123,9 @@ public:
     void collectYoung();
     void collectOld();
     void safePoint();
+
+    /// Public marking entry used by inline collection hooks.
+    void markExternal(void* obj);
 
     Ledger& getLedger() { return ledger_; }
     RootSet& getRootSet() { return rootSet_; }

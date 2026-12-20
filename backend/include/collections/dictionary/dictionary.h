@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 #include "threads/context.h"
@@ -24,7 +24,14 @@ namespace es {
  */
 template<typename T>
 class dict {
+public:
+    /// GC hook: trace raw GC-pointer values stored by value in this dict.
+    static void gcTrace(const void* obj);
+
 private:
+    /// First member by contract: GC reads this hook for TypeKind::Dict fields.
+    inline static const ::es::GCCollectionHooks gcHooks_{&dict::gcTrace};
+    const ::es::GCCollectionHooks* gcHook_ = &gcHooks_;
     ::ESLowcode::Shape* currentShape;
     arr<T> data;
 
@@ -306,6 +313,19 @@ public:
      */
     bool has(atom name) const {
         return ::ESLowcode::hasProperty(currentShape, name);
+    }
+};
+
+template<typename T>
+void dict<T>::gcTrace(const void* obj) {
+    const auto* self = static_cast<const dict*>(obj);
+    arr<T>::gcTrace(&self->data);
+}
+
+template<typename T>
+struct GCCollectionElement<dict<T>> {
+    static void trace(const dict<T>& v) {
+        dict<T>::gcTrace(&v);
     }
 };
 

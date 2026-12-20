@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include <cstring>
 #include <new>
@@ -122,13 +122,14 @@ void FrozenBuilder::encodeField(const void* fieldValue, const FieldDescriptor& f
             if (fd.fieldSize) std::memcpy(out.data() + pos, fieldValue, fd.fieldSize);
             break;
         }
-        case TypeKind::GCObject:
-        case TypeKind::Array:
-        case TypeKind::Dict: {
+        case TypeKind::GCObject: {
             const void* ptr = *reinterpret_cast<const void* const*>(fieldValue);
             encodeObject(ptr, out, visited, depth);
             break;
         }
+        case TypeKind::Array:
+        case TypeKind::Dict:
+            doraise(NotSerializableError, );
         case TypeKind::Custom:
             doraise(NotSerializableError, );
     }

@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include <cstring>
 
@@ -116,13 +116,14 @@ void FrozenReader::decodeField(void* dstField, const FieldDescriptor& fd,
             in += fd.fieldSize;
             break;
 
-        case TypeKind::GCObject:
-        case TypeKind::Array:
-        case TypeKind::Dict: {
+        case TypeKind::GCObject: {
             void* ptr = decodeObject(in, start, end, visited, depth);
             *reinterpret_cast<void**>(dstField) = ptr;
             break;
         }
+        case TypeKind::Array:
+        case TypeKind::Dict:
+            doraise(NotSerializableError, );
         case TypeKind::Custom:
             doraise(NotSerializableError, );
     }

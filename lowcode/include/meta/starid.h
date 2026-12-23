@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 
 // StarID — string interning via the Arena-Local Atom Registry (ALAR).
@@ -88,6 +88,7 @@ private:
     struct StarPlace {
         char** ptr;         ///< Pointer to the interned string data.
         sizeT lenAndMark = 0ULL; ///< Combined length (lower 63 bits) + GC mark (bit 63).
+        uint32_t refs = 0;  ///< Owning references (str values, any boxes, shape pins).
 
         /**
          * @brief Extract the string length.
@@ -135,6 +136,9 @@ private:
 
     /// Reallocate the internal tables at double capacity.
     void growPlaces();
+
+    /// Recycle one interned slot and release its arena allocations.
+    void recyclePlace(uint index);
 
 public:
     /**
@@ -216,53 +220,86 @@ public:
      * @return Number of entries removed.
      */
     sizeT sweepPlaces();
+
+    /// Add a reference to an interned StarID atom (no-op for SSO/broken).
+    void retainAtom(atom a);
+    /// Drop a reference; the slot is recycled when the last reference dies.
+    void releaseAtom(atom a);
+    /// Permanently keep an atom alive (used by Shape property keys).
+    void pinAtom(atom a);
+    /// Number of currently occupied interned-string slots.
+    sizeT liveCount() const;
 };
+
+/// Thread-local ALAR reference helpers (used by str and any).
+void retainCurrentAtom(atom a);
+void releaseCurrentAtom(atom a);
+void pinCurrentAtom(atom a);
 
 // namespace stuff {
 
 /**
- * @brief Check if a string length qualifies for SSO (Short String Optimization).
- * @param len String length in characters.
- * @return true if len < 8 (SSO), false if it needs StarID interning.
+ * @brief Check if a string length qualifies for inline atom SSO.
+ *
+ * An atom is only 32 bits and its top bit is reserved for StarID, so an SSO
+ * atom can hold at most 4 bytes (and a 4th byte must keep bit 7 clear).
+ * Longer strings must be interned in ALAR (`staridize`).
+ *
+ * @param len String length in bytes.
+ * @return true if len <= 4.
  */
 inline constexpr bool isSSO(sizeT len) {
-    return (len < 8);
+    return (len <= 4);
+}
+
+/// Content-aware SSO check: a 4-byte string with bit 7 set in its 4th byte
+/// cannot be stored because that bit marks a StarID atom.
+inline bool isSSO(const char* text, sizeT len) {
+    if (!isSSO(len)) return false;
+    if (len < 4 || !text) return true;
+    return (static_cast<unsigned char>(text[3]) & 0x80U) == 0;
 }
 
 /**
  * @brief Convert a raw C string to an atom.
  *
- * For strings starting with '*', decodes the base-36 number as a StarID.
- * For other strings, copies up to 4 bytes into the atom value (SSO encoding).
+ * The canonical 7-char textual StarID (`*` + exactly six base-36 digits) is
+ * decoded as a StarID. Shorter byte strings are packed into the low 32 bits
+ * as SSO atoms; strings that cannot fit (longer than 4 bytes, a 4-byte string
+ * whose 4th byte has bit 7 set, or an out-of-range/invalid StarID) yield
+ * `brokenAtom` instead of being silently truncated.
  *
  * @param text Null-terminated string.
- * @return Atom representing the string.
+ * @return Atom representing the string, or brokenAtom when it does not fit.
  */
 inline atom charToAtom(const char* text) {
     if (!text) return 0;
 
-    if (text[0] == '*') {
-        text++;
-
-        uint num = 0;
-        while (*text != '\0') {
-            num *= 36;
-            char c = *text;
-
-            if (c >= '0' && c <= '9') num += (c - '0');
-            else if (c >='a' && c <= 'z') num += (c - 'a' + 10);
-            else if (c >= 'A' && c <= 'Z') num += (c - 'A' + 10);
-
-            text++;
+    const size_t len = ::std::strlen(text);
+    if (len == 7 && text[0] == '*') {
+        uint64_t num = 0;
+        bool valid = true;
+        for (size_t i = 1; i < 7; ++i) {
+            const char c = text[i];
+            uint32_t d;
+            if (c >= '0' && c <= '9') d = static_cast<uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'z') d = static_cast<uint32_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'Z') d = static_cast<uint32_t>(c - 'A' + 10);
+            else { valid = false; break; }
+            num = num * 36 + d;
         }
-
+        if (!valid || num > stuff::stringFlags::STARID_INDEX_MASK)
+            return brokenAtom;
         return stuff::stringFlags::STARID_STAR_MASK | static_cast<atom>(num);
     }
 
-    atom ssoVal = 0;
-    ::std::memcpy(&ssoVal, text, ::std::min(size_t(4), ::std::strlen(text)));
+    if (len > 4) return brokenAtom;
+    if (len == 4 && (static_cast<unsigned char>(text[3]) & 0x80U))
+        return brokenAtom;
 
-    ssoVal &= ~stuff::stringFlags::STARID_STAR_MASK;
+    atom ssoVal = 0;
+    for (size_t i = 0; i < len; ++i)
+        ssoVal |= static_cast<atom>(static_cast<unsigned char>(text[i])) << (8 * i);
     return ssoVal;
 }
 
@@ -284,6 +321,7 @@ inline void atomToBufferChar(atom a, char* outBuffer, sizeT bufferSize = 8) {
     }
 
     char encoded[8] = {};
+    sizeT encodedLen = 0;
     if ((a & stuff::stringFlags::STARID_STAR_MASK) != 0) {
         uint num = static_cast<uint>(a & stuff::stringFlags::STARID_INDEX_MASK);
 
@@ -299,12 +337,17 @@ inline void atomToBufferChar(atom a, char* outBuffer, sizeT bufferSize = 8) {
         while (idx > 0) {
             encoded[idx--] = '0';
         }
+        encodedLen = 7;
     } else {
-        ::std::memcpy(encoded, &a, 4);
+        // SSO atom: explicit little-endian byte order matches charToAtom().
+        for (size_t i = 0; i < 4; ++i)
+            encoded[i] = static_cast<char>((a >> (8 * i)) & 0xFFU);
         encoded[4] = '\0';
+        encodedLen = 0;
+        while (encodedLen < 4 && encoded[encodedLen] != '\0') ++encodedLen;
     }
 
-    const sizeT copyLen = std::min(bufferSize - 1, sizeT(7));
+    const sizeT copyLen = std::min(bufferSize - 1, encodedLen);
     ::std::memcpy(outBuffer, encoded, copyLen);
     outBuffer[copyLen] = '\0';
 }

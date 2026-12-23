@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "meta/exbox_core.h"
+#include "meta/starid.h"
 #include "errors/errors.h"
 #include "errors/panic.h"
 #include "gc/ptr.h"
@@ -34,14 +35,6 @@ class alignas(8) any {
 private:
     ::ESLowcode::taggedValue rawValue;
 
-    [[noreturn]] static void wrongType(const char* message) {
-        ::es::raiseble::panic(
-            ::es::ErrorCode::RuntimeError,
-            message,
-            __FILE__, __LINE__
-        );
-    }
-
     bool hasGCPtrTag() const {
         return ::ESLowcode::extractTag(rawValue) == ::ESLowcode::TypeTag::gcPtr;
     }
@@ -50,10 +43,17 @@ private:
         return static_cast<void*>(::ESLowcode::extractGCPointer(rawValue));
     }
 
+    bool hasAtomTag() const {
+        return ::ESLowcode::extractTag(rawValue) == ::ESLowcode::TypeTag::symbol;
+    }
+
     void retainRaw() {
         if (hasGCPtrTag()) {
             void* p = rawGCPtr();
             if (p) ::es::gcRetain(p);
+        } else if (hasAtomTag()) {
+            atom a = ::ESLowcode::unboxAtom(rawValue);
+            if (a) ::ESLowcode::retainCurrentAtom(a);
         }
     }
 
@@ -61,6 +61,9 @@ private:
         if (hasGCPtrTag()) {
             void* p = rawGCPtr();
             if (p) ::es::gcRelease(p);
+        } else if (hasAtomTag()) {
+            atom a = ::ESLowcode::unboxAtom(rawValue);
+            if (a) ::ESLowcode::releaseCurrentAtom(a);
         }
     }
 
@@ -108,6 +111,7 @@ public:
     }
 
     // Integral constructors (fixnums).
+    any(char num)   { rawValue = ::ESLowcode::boxFixnum(static_cast<int64_t>(static_cast<signed char>(num))); }
     any(byte num)   { rawValue = ::ESLowcode::boxFixnum(static_cast<int64_t>(num)); }
     any(ubyte num)  { rawValue = ::ESLowcode::boxFixnum(static_cast<int64_t>(num)); }
     any(short num)  { rawValue = ::ESLowcode::boxFixnum(static_cast<int64_t>(num)); }
@@ -128,7 +132,8 @@ public:
     any(::std::nullptr_t) { setNull(); }
 
     // Strings. Definitions are in str.cpp because str is incomplete here.
-    any(str s);
+    any(const str& s);
+    any(str&& s);
     any(const char* s);
     any(char* s);
     any(const char* s, sizeT len);
@@ -179,6 +184,7 @@ public:
     static any fromAtom(atom a) {
         any r;
         r.rawValue = ::ESLowcode::boxAtom(a);
+        if (a) ::ESLowcode::retainCurrentAtom(a);
         return r;
     }
 
@@ -245,32 +251,33 @@ public:
     // ------------------------------------------------------------------
 
     bool asBool() const {
-        if (!isBool()) wrongType("any: value is not bool");
+        if (!isBool()) doraise(InvalidAnyInterpretationError, false);
         return ::ESLowcode::unboxBool(rawValue);
     }
     int64_t asInt() const {
-        if (!isInt()) wrongType("any: value is not int");
+        if (!isInt()) doraise(InvalidAnyInterpretationError, 0);
         return ::ESLowcode::unboxFixnum(rawValue);
     }
     uint64_t asUInt() const {
-        if (!isInt()) wrongType("any: value is not int");
+        if (!isInt()) doraise(InvalidAnyInterpretationError, 0);
         return static_cast<uint64_t>(::ESLowcode::unboxFixnum(rawValue));
     }
     double asDouble() const {
-        if (!isFloat()) wrongType("any: value is not float");
+        if (!isFloat()) doraise(InvalidAnyInterpretationError, 0.0);
         return ::ESLowcode::unboxFlt(rawValue);
     }
     double asFloat() const { return asDouble(); }
+    double asFlt() const { return asDouble(); }
     atom asAtom() const {
-        if (!isAtom()) wrongType("any: value is not atom/str");
+        if (!isAtom()) doraise(InvalidAnyInterpretationError, brokenAtom);
         return ::ESLowcode::unboxAtom(rawValue);
     }
     error asError() const {
-        if (!isError()) wrongType("any: value is not error");
+        if (!isError()) doraise(InvalidAnyInterpretationError, &Success);
         return ::getErrorById(static_cast<int>(::ESLowcode::unboxError(rawValue)));
     }
     void* asGCPtrRaw() const {
-        if (!isGCPtr()) wrongType("any: value is not GCPtr");
+        if (!isGCPtr()) doraise(InvalidAnyInterpretationError, nullptr);
         return rawGCPtr();
     }
     template <typename T>
@@ -278,7 +285,7 @@ public:
         return static_cast<T*>(asGCPtrRaw());
     }
     void* asForeignRaw() const {
-        if (!isForeign()) wrongType("any: value is not foreign pointer");
+        if (!isForeign()) doraise(InvalidAnyInterpretationError, nullptr);
         return ::ESLowcode::unboxForeign(rawValue);
     }
     template <typename T>
@@ -319,6 +326,7 @@ public:
         return ::ESLowcode::unboxFlt(rawValue);
     }
     ::std::optional<double> tryAsFloat() const { return tryAsDouble(); }
+    ::std::optional<double> tryAsFlt() const { return tryAsDouble(); }
     ::std::optional<atom> tryAsAtom() const {
         if (!isAtom()) return ::std::nullopt;
         return ::ESLowcode::unboxAtom(rawValue);
@@ -341,7 +349,7 @@ public:
             case ::ESLowcode::TypeTag::fltNum: return static_cast<int64_t>(::ESLowcode::unboxFlt(rawValue));
             case ::ESLowcode::TypeTag::boolOrScalar: return ::ESLowcode::unboxBool(rawValue) ? 1 : 0;
             case ::ESLowcode::TypeTag::nothing: return 0;
-            default: wrongType("any: cannot convert to int");
+            default: doraise(InvalidAnyInterpretationError, 0);
         }
     }
     uint64_t toUInt64() const {
@@ -350,7 +358,7 @@ public:
             case ::ESLowcode::TypeTag::fltNum: return static_cast<uint64_t>(::ESLowcode::unboxFlt(rawValue));
             case ::ESLowcode::TypeTag::boolOrScalar: return ::ESLowcode::unboxBool(rawValue) ? 1u : 0u;
             case ::ESLowcode::TypeTag::nothing: return 0;
-            default: wrongType("any: cannot convert to uint");
+            default: doraise(InvalidAnyInterpretationError, 0);
         }
     }
     double toDouble() const {
@@ -359,7 +367,7 @@ public:
             case ::ESLowcode::TypeTag::fltNum: return ::ESLowcode::unboxFlt(rawValue);
             case ::ESLowcode::TypeTag::boolOrScalar: return ::ESLowcode::unboxBool(rawValue) ? 1.0 : 0.0;
             case ::ESLowcode::TypeTag::nothing: return 0.0;
-            default: wrongType("any: cannot convert to double");
+            default: doraise(InvalidAnyInterpretationError, 0.0);
         }
     }
     double toFloat() const { return toDouble(); }

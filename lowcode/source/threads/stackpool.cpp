@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include "threads/special/stackpool.h"
 #include "platform/os_mem.h"
@@ -54,9 +54,9 @@ StackPool::Region* StackPool::allocateRegionLocked() {
     _regions = r;
     _currentRegion = r;
 
-    char* blocksBase = static_cast<char*>(raw) + PAGE_SIZE;
+    char* blocksBase = static_cast<char*>(raw) + STACK_PAGE_SIZE;
 
-    const size_t blockBytes = _blockPages * PAGE_SIZE;
+    const size_t blockBytes = _blockPages * STACK_PAGE_SIZE;
 
     for (sizeT i = 0; i < _blocksPerRegion; i++) {
         char* blockBaseAddr = blocksBase + i * blockBytes;
@@ -64,7 +64,7 @@ StackPool::Region* StackPool::allocateRegionLocked() {
 
         mprotectGuard(blockBase);
 
-        FreeNode* n = freeNodeOf(blockBase, GUARD_PAGES * PAGE_SIZE);
+        FreeNode* n = freeNodeOf(blockBase, GUARD_PAGES * STACK_PAGE_SIZE);
 
         n->next = _currentRegion->freeList;
         _currentRegion->freeList = n;
@@ -80,7 +80,7 @@ StackPool::Region* StackPool::allocateRegionLocked() {
 void StackPool::mprotectGuard(void* blockBase) noexcept {
     ::ESLowcode::protectPages(
         blockBase,
-        PAGE_SIZE,
+        STACK_PAGE_SIZE,
         ::PagePermissions::NoAccess
     );
 }
@@ -94,14 +94,14 @@ StackPool::FreeNode* StackPool::freeNodeOf(void* blockBase, sizeT guardBytes) no
 StackPool::Region* StackPool::findRegion(StackHandle h) const noexcept {
     if (!h.base) return nullptr;
 
-    const size_t blockBytes = _blockPages * PAGE_SIZE;
+    const size_t blockBytes = _blockPages * STACK_PAGE_SIZE;
     if (h.size != blockBytes) return nullptr;
 
     const uintptr_t base = reinterpret_cast<uintptr_t>(h.base);
 
     for (Region* r = _regions; r; r = r->next) {
         const uintptr_t rBase       = reinterpret_cast<uintptr_t>(r);
-        const uintptr_t blocksStart = rBase + PAGE_SIZE;          // после заголовка
+        const uintptr_t blocksStart = rBase + STACK_PAGE_SIZE;          // после заголовка
         const uintptr_t blocksEnd   = blocksStart + _blocksPerRegion * blockBytes;
 
         if (base < blocksStart || base >= blocksEnd) continue;
@@ -150,12 +150,12 @@ StackPool::StackHandle StackPool::acquire() {
     return popFromRegion(_currentRegion);
 }
 
-void StackPool::release(StackPool::StackHandle h) {
+void StackPool::release(StackPool::StackHandle h) noexcept {
     ::es::SpinGuard g(mu);
     Region* r = findRegion(h);
     if (!r) doraise(::InvalidTypeCastError,);
 
-    FreeNode* n = freeNodeOf(h.base, GUARD_PAGES * PAGE_SIZE);
+    FreeNode* n = freeNodeOf(h.base, GUARD_PAGES * STACK_PAGE_SIZE);
     for (FreeNode* p = r->freeList; p; p = p->next) {
         if (p == n) return; // double release
     }
@@ -188,9 +188,9 @@ StackPool::StackHandle StackPool::popFromRegion(Region* r) {
     _freeCount--;
     _acquired++;
 
-    void* blockBase = reinterpret_cast<char*>(n) - GUARD_PAGES * PAGE_SIZE;
+    void* blockBase = reinterpret_cast<char*>(n) - GUARD_PAGES * STACK_PAGE_SIZE;
 
-    return StackHandle{ blockBase, _blockPages * PAGE_SIZE };
+    return StackHandle{ blockBase, _blockPages * STACK_PAGE_SIZE };
 }
 
 size_t StackPool::totalCount() const noexcept {
@@ -209,7 +209,7 @@ size_t StackPool::acquiredCount() const noexcept {
 }
 
 size_t StackPool::stackBytes() const noexcept {
-    return _stackPages * PAGE_SIZE;
+    return _stackPages * STACK_PAGE_SIZE;
 }
 
 size_t StackPool::regionCount() const noexcept {

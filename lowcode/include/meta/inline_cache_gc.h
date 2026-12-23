@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 
 // Inline cache with speculative guard (PIC/SIC) and GC integration.
@@ -56,7 +56,7 @@ namespace ESLowcode {
     uint16_t currentVersion = ::ESLowcode::getShapeEpoche(currentShape); \
     \
     if (currentShape == pic.cachedShape && currentVersion == pic.expectedVersion) { \
-        return (obj)->data[pic.offset - 1]; \
+        return (obj)->dataAt(pic.offset - 1); \
     } \
     \
     /* Cache miss: update PIC and perform lookup */ \
@@ -73,7 +73,7 @@ namespace ESLowcode {
         ); \
     } \
     \
-    return (obj)->data[pic.offset - 1]; \
+    return (obj)->dataAt(pic.offset - 1); \
 }())
 
 #ifndef __ELY_METHODPTR

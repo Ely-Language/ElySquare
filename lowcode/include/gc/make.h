@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
@@ -54,6 +54,9 @@ inline Ptr<T> make(const TypeInfo* info, Args&&... args) {
         doraise(OutOfMemoryError, Ptr<T>());
     }
     T* obj = static_cast<T*>(userData);
+#if defined(ESL_NO_EXCEPTIONS)
+    new (obj) T(std::forward<Args>(args)...);
+#else
     try {
         new (obj) T(std::forward<Args>(args)...);
     } catch (...) {
@@ -63,6 +66,7 @@ inline Ptr<T> make(const TypeInfo* info, Args&&... args) {
         ::es::freeCurrentTLAB(h);
         throw;
     }
+#endif
     if constexpr (!std::is_trivially_destructible_v<T>) {
         GCHeader* h = getGCHeader(obj);
         h->finalizer = [](void* p) { static_cast<T*>(p)->~T(); };

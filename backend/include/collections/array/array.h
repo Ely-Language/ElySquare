@@ -436,11 +436,19 @@ public:
      */
     T& operator[](sizeT index) {
         if (index >= _length) {
-            while (_length <= index) {
-                T* chunk = ensure(_length);
-                const sizeT off = _length % chunkSize;
-                new (chunk + off) T();
-                ++_length;
+            if constexpr (::std::is_default_constructible_v<T>) {
+                while (_length <= index) {
+                    T* chunk = ensure(_length);
+                    const sizeT off = _length % chunkSize;
+                    new (chunk + off) T();
+                    ++_length;
+                }
+            } else {
+                ::es::raiseble::panic(
+                    ::es::ErrorCode::RuntimeError,
+                    "arr: cannot grow an array of non-default-constructible elements",
+                    __FILE__, __LINE__
+                );
             }
         }
         T* chunk = ensure(index);

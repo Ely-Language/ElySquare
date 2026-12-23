@@ -1,7 +1,8 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 
 #include "meta/shape_map.h"
+#include "meta/starid.h"
 
 namespace ESLowcode {
 
@@ -114,6 +115,9 @@ PropertyDescriptor makePropertyInShape(
     }
 
     PropertyDescriptor property = PropertyDescriptor();
+    // Shapes outlive ordinary str values; keep the key atom interned while
+    // the property descriptor/transition references it.
+    ::ESLowcode::pinCurrentAtom(nameAtom);
     property.nameAtom = nameAtom;
     property.offsetIndex = propertyValueOffsetIndex;
     property.attributes = 0U;

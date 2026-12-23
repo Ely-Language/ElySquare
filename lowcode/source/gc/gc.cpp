@@ -6,6 +6,7 @@
 #include "gc/ops.h"
 #include "threads/context.h"
 
+#include <algorithm>
 #include <chrono>
 #include <vector>
 
@@ -119,7 +120,9 @@ void GC::shutdown() {
 }
 
 void GC::collect(bool force) {
+    if (collecting_) return;
     if (!force && allocatedSinceLastGC_ < gcThreshold_) return;
+    collecting_ = true;
     auto start = std::chrono::high_resolution_clock::now();
     collectYoung();
     collectOld();
@@ -128,7 +131,8 @@ void GC::collect(bool force) {
         std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
     stats_.totalCollections++;
     allocatedSinceLastGC_ = 0;
-    gcThreshold_ = ledger_.count() * 1024;
+    gcThreshold_ = std::max<sizeT>(ledger_.count() * 1024, 64 * 1024);
+    collecting_ = false;
 }
 
 void GC::collectYoung() {
@@ -152,7 +156,10 @@ void GC::collectOld() {
 }
 
 void GC::safePoint() {
-    if (allocatedSinceLastGC_ >= gcThreshold_) {
+    if (collecting_) return;
+    // Threshold is kept non-zero by collect(); the explicit guard also keeps
+    // a freshly constructed/degenerate GC from collecting on every allocation.
+    if (gcThreshold_ > 0 && allocatedSinceLastGC_ >= gcThreshold_) {
         collect(true);
     }
 }

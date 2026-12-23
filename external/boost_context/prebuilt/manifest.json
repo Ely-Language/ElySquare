@@ -1,0 +1,58 @@
+{
+    "version":  1,
+    "compiler":  "LLVM/Clang 22.1.8",
+    "targets":  {
+                    "x86_64-w64-windows-gnu":  {
+                                                   "format":  "COFF-x86-64",
+                                                   "objects":  [
+                                                                   "jump_fcontext.o",
+                                                                   "make_fcontext.o",
+                                                                   "ontop_fcontext.o"
+                                                               ],
+                                                   "sources":  [
+                                                                   "jump_x86_64_ms_pe_clang_gas.S",
+                                                                   "make_x86_64_ms_pe_clang_gas.S",
+                                                                   "ontop_x86_64_ms_pe_clang_gas.S"
+                                                               ]
+                                               },
+                    "aarch64-w64-windows-gnu":  {
+                                                    "format":  "COFF-ARM64",
+                                                    "objects":  [
+                                                                    "jump_fcontext.o",
+                                                                    "make_fcontext.o",
+                                                                    "ontop_fcontext.o"
+                                                                ],
+                                                    "sources":  [
+                                                                    "jump_arm64_aapcs_pe_armclang.S",
+                                                                    "make_arm64_aapcs_pe_armclang.S",
+                                                                    "ontop_arm64_aapcs_pe_armclang.S"
+                                                                ]
+                                                },
+                    "x86_64-unknown-linux-musl":  {
+                                                      "format":  "ELF-x86-64",
+                                                      "objects":  [
+                                                                      "jump_fcontext.o",
+                                                                      "make_fcontext.o",
+                                                                      "ontop_fcontext.o"
+                                                                  ],
+                                                      "sources":  [
+                                                                      "jump_x86_64_sysv_elf_gas.S",
+                                                                      "make_x86_64_sysv_elf_gas.S",
+                                                                      "ontop_x86_64_sysv_elf_gas.S"
+                                                                  ]
+                                                  },
+                    "aarch64-unknown-linux-musl":  {
+                                                       "format":  "ELF-ARM64",
+                                                       "objects":  [
+                                                                       "jump_fcontext.o",
+                                                                       "make_fcontext.o",
+                                                                       "ontop_fcontext.o"
+                                                                   ],
+                                                       "sources":  [
+                                                                       "jump_arm64_aapcs_elf_gas.S",
+                                                                       "make_arm64_aapcs_elf_gas.S",
+                                                                       "ontop_arm64_aapcs_elf_gas.S"
+                                                                   ]
+                                                   }
+                }
+}

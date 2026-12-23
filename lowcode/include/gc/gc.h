@@ -150,6 +150,7 @@ private:
     sizeT allocatedSinceLastGC_ = 0;
     sizeT gcThreshold_ = 1024 * 1024;
     sizeT youngGenThreshold_ = 256 * 1024;
+    bool collecting_ = false;
 
     GCStats stats_;
 

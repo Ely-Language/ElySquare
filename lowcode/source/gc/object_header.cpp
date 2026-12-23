@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include "allocators/tlab.h"
 #include "gc/object_header.h"
@@ -19,6 +19,10 @@ void* allocObject(const TypeInfo* info, sizeT dataSize) {
     if (!tlab) {
         doraise(InternalError, nullptr);
     }
+
+    // Trigger automatic collection before this allocation: the new object is
+    // not rooted yet, so running the safepoint after alloc would sweep it.
+    ::es::getGC().safePoint();
 
     const sizeT total = OBJECT_HEADER_SIZE + dataSize;
     void* raw = tlab->alloc(total);

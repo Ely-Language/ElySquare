@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
@@ -64,7 +64,8 @@ class alignas(8) any;
  *   }
  * @endcode
  */
-class alignas(8) str {
+class alignas(8) str 
+{
 private:
     atom localAtom = 0;
     uint8_t version = 0;
@@ -84,9 +85,7 @@ private:
     /**
      * @brief Construct directly from an interned tempStr.
      */
-    explicit str(stuff::tempStr temp) {
-        this->localAtom = temp.localAtom;
-    }
+    explicit str(stuff::tempStr temp);
 
     /**
      * @brief Increment the version counter.
@@ -101,10 +100,7 @@ private:
      *
      * @param temp The boxed representation to unpack.
      */
-    void unpack(stuff::tempStr temp) {
-        this->localAtom = temp.localAtom;
-        changeVersion();
-    }
+    void unpack(stuff::tempStr temp);
 
     str fromRaw(const char* data, sizeT n) const;
 
@@ -115,7 +111,11 @@ public:
     /// touching the thread-local ALAR.
     struct rawAtomTag {};
 
-    str(rawAtomTag, atom a) : localAtom(a) {}
+    str(rawAtomTag, atom a);
+
+    str(const str& other);
+    str(str&& other) noexcept;
+    ~str();
 
     // Constructors
 
@@ -184,6 +184,13 @@ public:
     str &operator=(any other);
     str &operator=(const char* s);
     str &operator=(char* s);
+
+private:
+    void adoptAtom(atom a);
+    void retainAtom(atom a);
+    void releaseOwnedAtom();
+
+public:
 
     bool operator==(const str &other) const;
     bool operator==(char* other) const;
@@ -591,9 +598,12 @@ public:
 
     str operator+(const str &other) const;
     str operator+(const char* other) const;
+    str operator+(char c) const;
+    str operator+(const std::string &other) const;
     str &operator+=(const str &other);
     str &operator+=(const char* other);
     str &operator+=(char c);
+    str &operator+=(const std::string &other);
 
     /**
      * @brief String slice with support for negative indices (Python-style).
@@ -693,6 +703,21 @@ public:
     bool toBool() const;
 
 };
+
+// Concatenation with str on the right-hand side.
+inline str operator+(const char* lhs, const str& rhs) {
+    return str(lhs) + rhs;
+}
+inline str operator+(char lhs, const str& rhs) {
+    return str(&lhs, sizeT(1)) + rhs;
+}
+inline std::string operator+(const std::string& lhs, const str& rhs) {
+    return lhs + rhs.toStdString();
+}
+inline std::string& operator+=(std::string& lhs, const str& rhs) {
+    lhs += rhs.toStdString();
+    return lhs;
+}
 
 /// Stream output writes the raw string bytes (binary safe).
 std::ostream& operator<<(std::ostream& os, const str& value);

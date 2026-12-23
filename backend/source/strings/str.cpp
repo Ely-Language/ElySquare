@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include "errors/errors.h"
 #include "collections/array/array.h"
@@ -44,69 +44,115 @@ stuff::tempStr str::makeBoxed(const char* s, sizeT len) const {
 // Constructors / assignment
 // ---------------------------------------------------------------------------
 
+void str::adoptAtom(atom a) {
+    atom old = this->localAtom;
+    this->localAtom = a;
+    ::ESLowcode::releaseCurrentAtom(old);
+}
+
+void str::retainAtom(atom a) {
+    if (a) ::ESLowcode::retainCurrentAtom(a);
+    adoptAtom(a);
+}
+
+void str::releaseOwnedAtom() {
+    atom old = this->localAtom;
+    this->localAtom = 0;
+    ::ESLowcode::releaseCurrentAtom(old);
+}
+
+str::str(const str& other) : localAtom(other.localAtom) {
+    if (localAtom) ::ESLowcode::retainCurrentAtom(localAtom);
+}
+
+str::str(str&& other) noexcept : localAtom(other.localAtom) {
+    other.localAtom = 0;
+}
+
+str::~str() {
+    releaseOwnedAtom();
+}
+
+str::str(stuff::tempStr temp) {
+    adoptAtom(temp.localAtom);
+}
+
+void str::unpack(stuff::tempStr temp) {
+    adoptAtom(temp.localAtom);
+    changeVersion();
+}
+
+str::str(rawAtomTag, atom a) {
+    adoptAtom(a);
+}
+
 str::str() {
     stuff::tempStr t = makeBoxed(nullptr, 0);
-    localAtom = t.localAtom;
+    adoptAtom(t.localAtom);
 }
 str::str(const char* s) {
     if (!s) {
         stuff::tempStr t = makeBoxed(nullptr, 0);
-        localAtom = t.localAtom;
+        adoptAtom(t.localAtom);
         return;
     }
     stuff::tempStr t = makeBoxed(s, std::strlen(s));
-    localAtom = t.localAtom;
+    adoptAtom(t.localAtom);
 }
 str::str(const char* s, sizeT len) {
     if (!s && len != 0) {
         len = 0;
     }
     stuff::tempStr t = makeBoxed(s, len);
-    localAtom = t.localAtom;
+    adoptAtom(t.localAtom);
 }
 str::str(char* s) {
     stuff::tempStr t = makeBoxed(s, s ? std::strlen(s) : 0);
-    localAtom = t.localAtom;
+    adoptAtom(t.localAtom);
 }
 str::str(std::string s) {
     stuff::tempStr t = makeBoxed(s.data(), s.size());
-    localAtom = t.localAtom;
+    adoptAtom(t.localAtom);
 }
 str::str(::ESLowcode::taggedValue v) {
     if (::ESLowcode::extractTag(v) == ::ESLowcode::TypeTag::symbol) {
-        localAtom = ::ESLowcode::unboxAtom(v);
+        retainAtom(::ESLowcode::unboxAtom(v));
     } else {
         stuff::tempStr t = makeBoxed(nullptr, 0);
-        localAtom = t.localAtom;
+        adoptAtom(t.localAtom);
     }
 }
 str::str(any val) : localAtom(0) {
     const ::ESLowcode::taggedValue v = val.getRaw();
     if (::ESLowcode::extractTag(v) == ::ESLowcode::TypeTag::symbol) {
-        localAtom = ::ESLowcode::unboxAtom(v);
+        retainAtom(::ESLowcode::unboxAtom(v));
     } else {
         stuff::tempStr t = makeBoxed(nullptr, 0);
-        localAtom = t.localAtom;
+        adoptAtom(t.localAtom);
     }
 }
 
 str &str::operator=(str other) {
-    this->localAtom = other.localAtom;
+    if (this != &other) {
+        releaseOwnedAtom();
+        this->localAtom = other.localAtom;
+        other.localAtom = 0;
+    }
     return *this;
 }
 str &str::operator=(any other) {
     const ::ESLowcode::taggedValue v = other.getRaw();
     if (::ESLowcode::extractTag(v) == ::ESLowcode::TypeTag::symbol) {
-        this->localAtom = ::ESLowcode::unboxAtom(v);
+        retainAtom(::ESLowcode::unboxAtom(v));
     } else {
         stuff::tempStr t = makeBoxed(nullptr, 0);
-        this->localAtom = t.localAtom;
+        adoptAtom(t.localAtom);
     }
     return *this;
 }
 str &str::operator=(const char* s) {
     stuff::tempStr t = makeBoxed(s, s ? std::strlen(s) : 0);
-    this->localAtom = t.localAtom;
+    adoptAtom(t.localAtom);
     return *this;
 }
 str &str::operator=(char* s) {
@@ -539,9 +585,12 @@ str str::concat(const str &other) const {
 
 str str::operator+(const str &other) const { return concat(other); }
 str str::operator+(const char* other) const { return concat(str(other)); }
+str str::operator+(char c) const { return concat(str(&c, sizeT(1))); }
+str str::operator+(const std::string &other) const { return concat(str(other)); }
 str &str::operator+=(const str &other) { *this = concat(other); return *this; }
 str &str::operator+=(const char* other) { *this = concat(str(other)); return *this; }
-str &str::operator+=(char c) { char buf[2] = { c, '\0' }; *this = concat(str(buf)); return *this; }
+str &str::operator+=(char c) { *this = concat(str(&c, sizeT(1))); return *this; }
+str &str::operator+=(const std::string &other) { *this = concat(str(other)); return *this; }
 
 str str::slice(ptrdiff_t start, ptrdiff_t end) const {
     const ptrdiff_t len = static_cast<ptrdiff_t>(length());
@@ -644,28 +693,38 @@ bool str::toBool() const {
 // any -> str / any helpers defined here to keep include graph acyclic
 // ---------------------------------------------------------------------------
 
-any::any(str s) {
+any::any(const str& s) {
     rawValue = ::ESLowcode::boxAtom(s.localAtom);
+    ::ESLowcode::retainCurrentAtom(s.localAtom);
+}
+any::any(str&& s) {
+    rawValue = ::ESLowcode::boxAtom(s.localAtom);
+    // Move the str's owned atom into this any instead of retain+release.
+    s.localAtom = 0;
 }
 any::any(const char* s) {
     str t(s);
     rawValue = ::ESLowcode::boxAtom(t.localAtom);
+    t.localAtom = 0;
 }
 any::any(char* s) {
     str t(s);
     rawValue = ::ESLowcode::boxAtom(t.localAtom);
+    t.localAtom = 0;
 }
 any::any(const char* s, sizeT len) {
     str t(s, len);
     rawValue = ::ESLowcode::boxAtom(t.localAtom);
+    t.localAtom = 0;
 }
 any::any(const ::std::string& s) {
     str t(s);
     rawValue = ::ESLowcode::boxAtom(t.localAtom);
+    t.localAtom = 0;
 }
 
 str any::asStr() const {
-    if (!isAtom()) wrongType("any: value is not str");
+    if (!isAtom()) doraise(InvalidAnyInterpretationError, str());
     return str(rawValue);
 }
 bool any::tryAsStr(str& out) const {

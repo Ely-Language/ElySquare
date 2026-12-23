@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
@@ -77,7 +77,7 @@ private:
     static FreeNode* freeNodeOf(void* blockBase, sizeT guardBytes) noexcept;
 
 public:
-    static constexpr sizeT PAGE_SIZE = ESL_PAGE_SIZE;
+    static constexpr sizeT STACK_PAGE_SIZE = ESL_PAGE_SIZE;
     static constexpr sizeT GUARD_PAGES = 1;
     static constexpr sizeT DEFAULT_STACK_PAGES = 16;
     static constexpr sizeT BLOCKS_PER_REGION = 32;

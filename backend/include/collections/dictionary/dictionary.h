@@ -76,6 +76,10 @@ public:
         return data.length(); 
     }
 
+    /// Element access by raw slot index (used by generated inline caches).
+    T& dataAt(sizeT index) { return data[index]; }
+    const T& dataAt(sizeT index) const { return data[index]; }
+
     // --------------------------------------------------------------
     // Element Access
     // --------------------------------------------------------------

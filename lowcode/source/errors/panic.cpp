@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 
 #include "errors/panic.h"
@@ -16,8 +16,16 @@
 #undef ESL_RESTORE_BYTE_MACRO
 #endif
 #else
+#if __has_include(<execinfo.h>)
 #include <execinfo.h>
+#define ESL_HAS_EXECINFO 1
+#else
+#define ESL_HAS_EXECINFO 0
+#endif
 #include <unistd.h>
+#endif
+#ifndef ESL_HAS_EXECINFO
+#define ESL_HAS_EXECINFO 0
 #endif
 
 constexpr int MAX_FRAMES = 64;
@@ -50,6 +58,7 @@ namespace es {
     }
 // POSIX
 #elif defined(ESL_OS_LINUX)
+#if ESL_HAS_EXECINFO
     int capturedFrames = backtrace(stackBuffer, MAX_FRAMES);
     char** symbols = backtrace_symbols(stackBuffer, capturedFrames);
     if (symbols != nullptr) {
@@ -62,6 +71,10 @@ namespace es {
             std::cerr << "[ElySquare][PANIC][" << i << "] Address: " << stackBuffer[i] << "\n";
         }
     }
+#else
+    (void)stackBuffer;
+    std::cerr << "[ElySquare][PANIC] Stacktrace is unavailable on this libc\n";
+#endif
 #endif
     std::cerr << "[ElySquare][PANIC] Stacktrace end";
     std::abort();

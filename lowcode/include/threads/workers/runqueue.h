@@ -1,8 +1,9 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 
 #include "threads/special/spinlock.h"
 

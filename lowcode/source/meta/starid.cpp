@@ -1,7 +1,8 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Chebishh
 #include "errors/panic.h"
 #include "meta/meta_arena.h"
+#include "threads/context.h"
 
 #include "meta/starid.h"
 
@@ -97,6 +98,7 @@ ALAR::~ALAR() {
 }
 
 atom ALAR::numToStarId(uint num) {
+    if (num > stuff::stringFlags::STARID_INDEX_MASK) return brokenAtom;
     char buffer[8]; // "*xxxxxx\0"
     buffer[0] = '*';
     buffer[7] = '\0';
@@ -196,7 +198,12 @@ void ALAR::growPlaces() {
 atom ALAR::staridize(char* text, sizeT length) {
     if (!text && length != 0) return brokenAtom;
     atom forFound = getStarIdOf(text, length);
-    if (forFound != brokenAtom) return forFound;
+    if (forFound != brokenAtom) {
+        // Return an owned reference: str/any adopt it, and the last owner
+        // releases it back into the ALAR free list.
+        retainAtom(forFound);
+        return forFound;
+    }
 
     uint i = 0;
     while (i < starIDMaxCount && idmap[i] != 0) i++;
@@ -252,6 +259,7 @@ atom ALAR::staridize(char* text, sizeT length) {
 
     placelist[i].ptr = ptrToRef;
     placelist[i].setLen(length);
+    placelist[i].refs = 1; // owned reference handed to the caller
     hashCache[i] = stuff::hashString(refText, length);
     idmap[i] = 1;
     if (i >= createdPlacesCount) createdPlacesCount = i + 1;
@@ -271,7 +279,9 @@ inline bool atomIsStarId(atom a) {
 const char* ALAR::getRaw(atom starId) {
     if (starId == brokenAtom || (starId & stuff::stringFlags::STARID_STAR_MASK) == 0) {
         if (starId == brokenAtom) return "";
-        std::memcpy(ssoBuffer, &starId, 4);
+        // Keep SSO byte order consistent with charToAtom/atomToBufferChar.
+        for (size_t i = 0; i < 4; ++i)
+            ssoBuffer[i] = static_cast<char>((starId >> (8 * i)) & 0xFFU);
         ssoBuffer[4] = '\0';
         return ssoBuffer;
     }
@@ -287,11 +297,8 @@ const char* ALAR::getRaw(atom starId) {
 sizeT ALAR::lenOf(atom starID) {
     if (starID == brokenAtom) return 0;
     if ((starID & stuff::stringFlags::STARID_STAR_MASK) == 0) {
-        char tmp[5];
-        std::memcpy(tmp, &starID, 4);
-        tmp[4] = '\0';
         sizeT len = 0;
-        while (len < 4 && tmp[len] != '\0') len++;
+        while (len < 4 && ((starID >> (8 * len)) & 0xFFU) != 0) len++;
         return len;
     }
     const uint idx = starIdToNum(starID);
@@ -301,27 +308,88 @@ sizeT ALAR::lenOf(atom starID) {
     return this->placelist[idx].len();
 }
 
+void ALAR::recyclePlace(uint index) {
+    if (index >= starIDMaxCount || idmap[index] == 0) return;
+    StarPlace &place = placelist[index];
+    if (place.ptr) {
+        if (*place.ptr) {
+            arena->metarecycle(*place.ptr, place.len() + 1);
+        }
+        arena->metarecycle(place.ptr, sizeof(char*));
+    }
+    place.ptr = nullptr;
+    place.lenAndMark = 0;
+    place.refs = 0;
+    hashCache[index] = 0;
+    idmap[index] = 0;
+}
+
+void ALAR::retainAtom(atom a) {
+    if (a == brokenAtom || (a & stuff::stringFlags::STARID_STAR_MASK) == 0) return;
+    const uint idx = starIdToNum(a);
+    if (idx >= createdPlacesCount || idx >= starIDMaxCount || idmap[idx] == 0) return;
+    if (placelist[idx].refs != UINT32_MAX) placelist[idx].refs++;
+}
+
+void ALAR::releaseAtom(atom a) {
+    if (a == brokenAtom || (a & stuff::stringFlags::STARID_STAR_MASK) == 0) return;
+    const uint idx = starIdToNum(a);
+    if (idx >= createdPlacesCount || idx >= starIDMaxCount || idmap[idx] == 0) return;
+    if (placelist[idx].refs == 0) return;
+    placelist[idx].refs--;
+    if (placelist[idx].refs == 0 && !placelist[idx].isMarkedAlive()) {
+        recyclePlace(idx);
+    }
+}
+
+void ALAR::pinAtom(atom a) {
+    // Pinned atoms are owned by metadata that outlives ordinary str values
+    // (for example Shape property keys).
+    retainAtom(a);
+}
+
+sizeT ALAR::liveCount() const {
+    sizeT n = 0;
+    for (uint i = 0; i < createdPlacesCount; ++i)
+        if (idmap[i] != 0) ++n;
+    return n;
+}
+
 sizeT ALAR::sweepPlaces() {
     sizeT killed = 0;
     for (uint i = 0; i < createdPlacesCount; i++) {
-        if (idmap[i] != 0 && !placelist[i].isMarkedAlive()) {
-            StarPlace place = placelist[i];
-            if (place.ptr) {
-                if (*place.ptr) {
-                    arena->metarecycle(*place.ptr, place.len() + 1);
-                }
-                arena->metarecycle(place.ptr, sizeof(char*));
-            }
-            placelist[i].lenAndMark = 0;
-            placelist[i].ptr = nullptr;
-            hashCache[i] = 0;
-            idmap[i] = 0;
+        if (idmap[i] != 0 && placelist[i].refs == 0 &&
+            !placelist[i].isMarkedAlive()) {
+            recyclePlace(i);
             killed++;
         } else if (idmap[i] != 0) {
             placelist[i].setMarkedAlive(false);
         }
     }
     return killed;
+}
+
+void retainCurrentAtom(atom a) {
+    // No-op for SSO/empty/broken atoms: they are not ALAR slots, and this
+    // guard also avoids lazy ThreadContext creation during str construction.
+    if (a == 0 || a == brokenAtom || (a & stuff::stringFlags::STARID_STAR_MASK) == 0) return;
+    if (auto *t = ::es::getThread()) {
+        if (auto *alar = t->getALAR()) alar->retainAtom(a);
+    }
+}
+
+void releaseCurrentAtom(atom a) {
+    if (a == 0 || a == brokenAtom || (a & stuff::stringFlags::STARID_STAR_MASK) == 0) return;
+    if (auto *t = ::es::getThread()) {
+        if (auto *alar = t->getALAR()) alar->releaseAtom(a);
+    }
+}
+
+void pinCurrentAtom(atom a) {
+    if (a == 0 || a == brokenAtom || (a & stuff::stringFlags::STARID_STAR_MASK) == 0) return;
+    if (auto *t = ::es::getThread()) {
+        if (auto *alar = t->getALAR()) alar->pinAtom(a);
+    }
 }
 
 }

@@ -31,7 +31,8 @@ class alignas(8) str;
  * The type is no longer trivially copyable; it is move-friendly and intended
  * to be passed by value.
  */
-class alignas(8) any {
+class alignas(8) any 
+{
 private:
     ::ESLowcode::taggedValue rawValue;
 
